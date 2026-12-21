@@ -283,13 +283,16 @@ async function forwardManualOrder(db, id, actor) {
 
   const lines = (so.items || []).map((it) => '- ' + it.name + ' x' + it.quantity + (it.vid ? ' (vid ' + it.vid + ')' : '')).join('\n');
   const { send } = require('./mail');
-  await send({
+  const sent = await send({
     to,
     subject: 'New order ' + (so.orderNumber || so.orderId) + ' from Trendaryo',
     text: 'Hello ' + (supplier.name || '') + ',\n\nPlease fulfil this order:\n\n' + lines +
       '\n\nShip to:\n' + JSON.stringify(so.shippingAddress || {}, null, 2) +
       '\n\nReply with the tracking number when it ships.\n\nTrendaryo',
   });
+  /* send() is best-effort and returns ok:false when no provider is set -
+     never mark the order forwarded if nothing left the building. */
+  if (!sent || sent.ok === false) throw new Error('The email could not be sent - check the mail provider settings');
   await ref.set({ status: 'submitted', forwardedAt: nowIso(), forwardedBy: (actor && (actor.email || actor.uid)) || 'admin', updatedAt: nowIso() }, { merge: true });
   return { id, status: 'submitted' };
 }
