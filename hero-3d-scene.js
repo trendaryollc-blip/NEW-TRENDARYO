@@ -943,6 +943,14 @@ const eyeletMat = new THREE.MeshPhysicalMaterial({
 function buildHangers(span) {
   const loader = new GLTFLoader();
   const n = models.length;
+  /* Every request must settle (load or fail) before the exhibition is
+     revealed: fitModels() can only size the run once it knows the real
+     widths of the whole set. Hangers used to be shown as they arrived, at
+     their raw normalised scale, and the final fit then doubled them in a
+     single frame while the anchors jumped to their slots and yanked the
+     pendulums sideways. Hidden until fitted = no tiny state, no burst. */
+  let pending = models.length;
+  const settled = () => { if (--pending === 0) revealHangers(); };
   models.forEach((file, i) => {
     loader.load('assets/models/' + file, gltf => {
       const obj = gltf.scene;
@@ -976,10 +984,11 @@ function buildHangers(span) {
       /* Anchor comes from the current layout; reanchor() re-seats it on resize. */
       const anchor = anchorFor(i, n);
       const ropeLen = exh(EXHIBITION.rope, i);
+      const depth = exh(EXHIBITION.depth, i);
       const rest = anchor.clone().add(new THREE.Vector3(0, -ropeLen, 0));
       /* Depth layering applies to products only — anchors stay at Z=0 so
          eyelets lock exactly onto the letter surface. */
-      rest.z += exh(EXHIBITION.depth, i);
+      rest.z += depth;
       root.position.copy(rest);
 
       /* ── Cord — slight taper with per-product thickness variation, so the
@@ -1024,7 +1033,7 @@ function buildHangers(span) {
       root.add(glow);
 
       const bob = {
-        root, rope, eyelet, contact, anchor, ropeLen, radius, radiusBase: radius, glow, obj,
+        root, rope, eyelet, contact, anchor, ropeLen, depth, radius, radiusBase: radius, glow, obj,
         pos: rest.clone(), prev: rest.clone(), vel: new THREE.Vector3(),
         held: false, hovered: false, w: 0,
         spin: exh(EXHIBITION.spin, i),
@@ -1045,9 +1054,31 @@ function buildHangers(span) {
       bob.baseScale = 1.1 / maxDim;
       bob.wBase = (Math.hypot(sz.x, sz.z) * 1.06) / visibleExtent().w * stage.w;
       bob.w = bob.wBase;
-      if (hangers.length === models.length) fitModels();
-    }, undefined, () => { /* one missing model must not break the stage */ });
+
+      /* Nothing shows until the whole set is fitted (see settled). */
+      root.visible = false;
+      rope.visible = false;
+      eyelet.visible = false;
+      settled();
+    }, undefined, () => { /* one missing model must not break the stage */ settled(); });
   });
+
+  /* Fit once, then reveal every product already seated at its final rest
+     pose so physics starts settled instead of swinging in from pre-fit
+     anchors. Drop is shortened by the depth offset so each rope starts at
+     exactly its rest length rather than being yanked taut on frame one. */
+  function revealHangers() {
+    fitModels();
+    for (const h of hangers) {
+      const drop = Math.sqrt(Math.max(0, h.ropeLen * h.ropeLen - h.depth * h.depth));
+      h.pos.set(h.anchor.x, h.anchor.y - drop, h.anchor.z + h.depth);
+      h.prev.copy(h.pos);
+      h.root.position.copy(h.pos);
+      h.root.visible = true;
+      h.rope.visible = true;
+      h.eyelet.visible = true;
+    }
+  }
 }
 
 const fontLoader = new FontLoader();
