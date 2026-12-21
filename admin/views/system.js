@@ -136,8 +136,14 @@
             drawNl();
             root.querySelector('#mkNlBtn').addEventListener('click', function () {
                 var inp = root.querySelector('#mkNlAdd');
-                if (!inp.value.trim()) return;
-                if (S.newsletterAdd(inp.value)) { App.toast('Added to the newsletter', 'ok', 'Marketing'); inp.value = ''; drawNl(); app().badges(); }
+                var email = inp.value.trim();
+                if (!email) return;
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    App.toast('That is not a valid email address', 'warn', 'Marketing');
+                    inp.focus();
+                    return;
+                }
+                if (S.newsletterAdd(email)) { App.toast('Added to the newsletter', 'ok', 'Marketing'); inp.value = ''; drawNl(); app().badges(); }
                 else App.toast('That email is already on the list', 'info', 'Marketing');
             });
             root.querySelector('#mkNlList').addEventListener('click', function (e) {
@@ -424,15 +430,32 @@
                     text: res.text,
                     fields: fieldData,
                     applyText: applyTextFor(taskKey),
-                    onApply: function () {
-                        if (taskKey === 'productDesc' && product) { S.saveProduct(product.id, { description: res.text.trim() }); App.toast('Description applied to ' + product.name, 'ok', 'AI Studio'); app().badges(); }
-                        else if (taskKey === 'seoPackage' && product && res.data) { S.applySeo(product.id, { metaTitle: res.data.metaTitle || '', metaDescription: res.data.metaDescription || '', keywords: res.data.keywords || [] }); App.toast('SEO package applied to ' + product.name, 'ok', 'AI Studio'); }
-                        else if (taskKey === 'tags' && product && res.data) { S.saveProduct(product.id, { seo: { metaTitle: (product.seo && product.seo.metaTitle) || '', metaDescription: (product.seo && product.seo.metaDescription) || '', keywords: res.data.tags || [] } }); App.toast('Tags stored on ' + product.name, 'ok', 'AI Studio'); }
-                        else if (taskKey === 'blogDraft') { var t1 = (res.text.split('\n')[0] || 'Blog draft').replace(/^H1:\s*/i, '').replace(/^#+\s*/, ''); S.saveDraft({ type: 'blog', title: t1, body: res.text }); App.toast('Saved to drafts - find it in Marketing', 'ok', 'AI Studio'); }
-                        else if (taskKey === 'emailCampaign') { S.saveDraft({ type: 'email', title: 'Email: ' + (input.goal || 'campaign'), body: res.text }); App.toast('Saved to drafts - find it in Marketing', 'ok', 'AI Studio'); }
-                        else { try { navigator.clipboard.writeText(res.text); App.toast('Copied to clipboard', 'ok', 'AI Studio'); } catch (e3) { App.toast('Copy failed - select the text manually', 'warn'); } }
+                    onApply: function (current) {
+                        /* `current` is the latest (possibly regenerated) output. */
+                        var text = String(current == null ? res.text : current);
+                        var note = '';
+                        if (taskKey === 'productDesc' && product) { S.saveProduct(product.id, { description: text.trim() }); note = 'description'; App.toast('Description applied to ' + product.name, 'ok', 'AI Studio'); app().badges(); }
+                        else if (taskKey === 'seoPackage' && product && res.data) { S.applySeo(product.id, { metaTitle: res.data.metaTitle || '', metaDescription: res.data.metaDescription || '', keywords: res.data.keywords || [] }); note = 'seo'; App.toast('SEO package applied to ' + product.name, 'ok', 'AI Studio'); }
+                        else if (taskKey === 'tags' && product && res.data) { S.saveProduct(product.id, { seo: { metaTitle: (product.seo && product.seo.metaTitle) || '', metaDescription: (product.seo && product.seo.metaDescription) || '', keywords: res.data.tags || [] } }); note = 'tags'; App.toast('Tags stored on ' + product.name, 'ok', 'AI Studio'); }
+                        else if (taskKey === 'blogDraft') { var t1 = (text.split('\n')[0] || 'Blog draft').replace(/^H1:\s*/i, '').replace(/^#+\s*/, ''); S.saveDraft({ type: 'blog', title: t1, body: text }); note = 'draft'; App.toast('Saved to drafts - find it in Marketing', 'ok', 'AI Studio'); }
+                        else if (taskKey === 'emailCampaign') { S.saveDraft({ type: 'email', title: 'Email: ' + (input.goal || 'campaign'), body: text }); note = 'draft'; App.toast('Saved to drafts - find it in Marketing', 'ok', 'AI Studio'); }
+                        else { try { navigator.clipboard.writeText(text); note = 'copied'; App.toast('Copied to clipboard', 'ok', 'AI Studio'); } catch (e3) { App.toast('Copy failed - select the text manually', 'warn'); } }
+                        /* Mark the newest matching history row so the studio
+                           shows what was actually used. */
+                        if (note) {
+                            var hist = S.aiHistory();
+                            for (var hi = 0; hi < hist.length; hi++) {
+                                if (hist[hi].task === taskKey && !hist[hi].applied) { S.aiUpdate(hist[hi].id, { applied: note }); break; }
+                            }
+                        }
                     },
-                    onRedo: function (done) { engine.run(taskKey, input, { silent: true }).then(function (r2) { done(r2.text); }); }
+                    onRedo: function (done) {
+                        engine.run(taskKey, input, { silent: true }).then(function (r2) {
+                            res.text = r2.text;
+                            if (r2.data) res.data = r2.data;
+                            done(r2.text);
+                        });
+                    }
                 });
             }, function (err) { App.toast('Generation failed: ' + String((err && err.message) || err), 'danger', 'AI Studio'); });
         });
@@ -858,7 +881,9 @@
                 root.querySelector('#stModelHint').textContent = modelHint[this.value] || '';
                 root.querySelector('#stModel').placeholder = modelHint[this.value] || '';
                 var mi = root.querySelector('#stModel');
-                if (!mi.value.trim() && this.value !== 'offline') mi.value = defaultModel(this.value);
+                /* Switching provider must not keep the previous provider's
+                   model id - the request would go out with a foreign model. */
+                mi.value = this.value === 'offline' ? '' : defaultModel(this.value);
             });
             (function prefillModel() {
                 var prov = root.querySelector('#stProv').value;

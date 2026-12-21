@@ -467,14 +467,16 @@
 
     function saveDraft(ctx, p, patch, okMsg) {
         var App = ctx.App;
-        api().request('/products/' + encodeURIComponent(String(p.id)) + '/content', {
+        return api().request('/products/' + encodeURIComponent(String(p.id)) + '/content', {
             method: 'POST',
             body: patch
         }).then(function () {
             App.toast(okMsg, 'ok', 'AI content');
             loadContent(ctx, p);
+            return true;
         }, function (err) {
             App.toast((err && err.message) || 'Save failed', 'danger', 'AI content');
+            return false;
         });
     }
 
@@ -551,10 +553,12 @@
             '<div class="panel__body" id="ceImages"></div></div>' +
             '</div></div>';
 
+        var dirty = false;
         App.drawer.open({
             title: 'Edit draft - ' + (p.name || ''),
             sub: 'Changes are saved back to the draft; publishing stays a separate human step',
             wide: true,
+            guard: function () { return dirty; },
             body: body,
             foot: '<span class="spacer"></span>' +
                 '<button class="btn" type="button" data-dc>Cancel</button>' +
@@ -601,6 +605,9 @@
 
                 drawFaqs();
                 drawImages();
+
+                root.addEventListener('input', function () { dirty = true; });
+                root.addEventListener('change', function () { dirty = true; });
 
                 q('#ceAddFaq').addEventListener('click', function () {
                     faqs.push({ q: '', a: '' });
@@ -659,8 +666,11 @@
                         faqs: faqs.filter(function (f) { return f.q && f.a; }),
                         images: images,
                         seo: draftSeo(d)
-                    }, 'Draft updated');
-                    App.drawer.close();
+                    }, 'Draft updated').then(function (ok) {
+                        /* Close only after the save lands, and without asking
+                           about "unsaved" changes we just saved. */
+                        if (ok) { dirty = false; App.drawer.close(true); }
+                    });
                 });
             }
         });

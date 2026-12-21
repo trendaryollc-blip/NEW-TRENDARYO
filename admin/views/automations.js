@@ -147,10 +147,13 @@
         for (var i = 0; i < open.length; i++) {
             var a = open[i];
             var icon = a.type === 'low-stock' ? A().icon('warehouse', 14) : A().icon('flag', 14);
+            /* Older alert docs may not carry lastAlertedAt - never print
+               "raised -". */
+            var raised = a.lastAlertedAt || a.updatedAt || a.createdAt;
             h += '<div class="row row--between" style="padding:9px 0;border-bottom:1px solid var(--line-soft);">' +
                 '<div class="row" style="gap:9px;min-width:0;">' + icon +
                     '<div style="min-width:0;"><div class="fs-sm fw-600 t-truncate">' + app().esc(a.name || a.orderId || a.productId || a.id) + '</div>' +
-                    '<div class="fs-xs t-mute">' + app().esc(a.type === 'low-stock' ? ('stock ' + (a.stock != null ? a.stock : '-')) : (a.reason || '')) + ' - raised ' + app().ago(a.lastAlertedAt) +
+                    '<div class="fs-xs t-mute">' + app().esc(a.type === 'low-stock' ? ('stock ' + (a.stock != null ? a.stock : '-')) : (a.reason || '')) + (raised ? ' - raised ' + app().ago(raised) : '') +
                     (a.acknowledged ? ' - <span class="badge badge--info">acknowledged</span>' : '') + '</div></div></div>' +
                 '<div class="row" style="gap:2px;flex-shrink:0;">' +
                     '<button class="icon-btn" data-alert-view="' + app().esc(a.id) + '" type="button" title="Details">' + A().icon('eye', 13) + '</button>' +
@@ -169,7 +172,7 @@
         var target = a.productId ? '#/products' : (a.orderId ? '#/orders' : '#/automations');
         App.drawer.open({
             title: a.name || a.id,
-            sub: (a.type || 'alert') + ' - raised ' + (a.lastAlertedAt ? App.ago(a.lastAlertedAt) : '-'),
+            sub: (a.type || 'alert') + ((a.lastAlertedAt || a.updatedAt || a.createdAt) ? ' - raised ' + App.ago(a.lastAlertedAt || a.updatedAt || a.createdAt) : ''),
             body: row('Alert id', '<code class="fs-xs">' + app().esc(a.id) + '</code>') +
                 row('Type', app().esc(a.type || '-')) +
                 row('Rule', app().esc(a.ruleKey || '-')) +

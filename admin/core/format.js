@@ -47,15 +47,26 @@
         }
     };
 
-    /** Compact currency for stat tiles - $1.3K, $2.4M */
+    /** Compact currency for stat tiles - $1.3K, €2.4M, ¥3.1B */
     A.moneyCompact = function (value, currency) {
         var n = toNumber(value);
-        var abs = Math.abs(n);
-        var sign = n < 0 ? '-' : '';
-        var symbol = currency === 'EUR' ? '\u20AC' : currency === 'GBP' ? '\u00A3' : '$';
-        if (abs >= 1000000) return sign + symbol + (abs / 1000000).toFixed(abs >= 10000000 ? 0 : 1).replace(/\.0$/, '') + 'M';
-        if (abs >= 1000) return sign + symbol + (abs / 1000).toFixed(abs >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'K';
-        return sign + symbol + abs.toFixed(0);
+        var code = String(currency || DEFAULT_CURRENCY).toUpperCase();
+        try {
+            return new Intl.NumberFormat(LOCALE, {
+                style: 'currency',
+                currency: code,
+                notation: 'compact',
+                maximumFractionDigits: 1
+            }).format(n);
+        } catch (e) {
+            /* Old engines without notation support: symbol + scaled number. */
+            var abs = Math.abs(n);
+            var sign = n < 0 ? '-' : '';
+            var symbol = code === 'EUR' ? '\u20AC' : code === 'GBP' ? '\u00A3' : code === 'JPY' ? '\u00A5' : '$';
+            if (abs >= 1000000) return sign + symbol + (abs / 1000000).toFixed(abs >= 10000000 ? 0 : 1).replace(/\.0$/, '') + 'M';
+            if (abs >= 1000) return sign + symbol + (abs / 1000).toFixed(abs >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'K';
+            return sign + symbol + abs.toFixed(0);
+        }
     };
 
     /** Plain integer with thousand separators. */

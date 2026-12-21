@@ -141,7 +141,15 @@
                         hEl.className = 'badge ' + (d.overall === 'ok' ? 'badge--ok' : (d.overall === 'degraded' ? 'badge--warn' : 'badge--danger'));
                         var extra = (d.counts && d.counts.openAlerts) ? ' - ' + d.counts.openAlerts + ' alerts' : '';
                         hEl.textContent = 'overall ' + d.overall + extra;
-                    }).catch(function () { /* tile stays on 'checking' */ });
+                    }).catch(function () {
+                        /* A failed check is information - never leave the tile
+                           spinning on "checking" forever. */
+                        var hEl = root.querySelector('#dashHealth');
+                        if (hEl) {
+                            hEl.className = 'badge badge--danger';
+                            hEl.textContent = 'health check failed';
+                        }
+                    });
                 } else {
                     var hEl2 = root.querySelector('#dashHealth');
                     if (hEl2) hEl2.textContent = 'server offline';
@@ -210,7 +218,20 @@
             }
 
             root.querySelector('#dashCopilot').addEventListener('click', function () { App.copilot(); });
-            root.querySelector('#dashRefresh').addEventListener('click', function () { ctx.refresh(); App.toast('Dashboard recomputed from live data', 'ok'); });
+            root.querySelector('#dashRefresh').addEventListener('click', function () {
+                var btn = this;
+                btn.disabled = true;
+                var done = function (ok) {
+                    btn.disabled = false;
+                    App.toast(ok === false ? 'Could not reach the backend - showing the last saved data' : 'Dashboard refreshed from the backend', ok === false ? 'warn' : 'ok');
+                };
+                if (window.TrendaryoAdminSync && window.TrendaryoAdminSync.reloadAll) {
+                    window.TrendaryoAdminSync.reloadAll().then(function () { done(true); }, function () { done(false); });
+                } else {
+                    ctx.refresh();
+                    done(true);
+                }
+            });
         }
     };
 

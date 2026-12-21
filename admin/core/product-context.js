@@ -87,6 +87,25 @@
         return out;
     }
 
+    /* Currency comes from the product, the caller or the store settings -
+       never a hardcoded USD. */
+    function currencyOf(p, opts) {
+        var code = (opts && opts.currency) || (p && p.currency);
+        if (!code) {
+            try {
+                if (typeof window !== 'undefined' && window.TrendaryoAdminStore) code = window.TrendaryoAdminStore.settings().currency;
+            } catch (e) { code = null; }
+        }
+        return str(code || 'USD').toUpperCase();
+    }
+
+    function money(value, currency) {
+        var n = num(value);
+        var code = String(currency || 'USD').toUpperCase();
+        var symbol = code === 'EUR' ? '\u20AC' : code === 'GBP' ? '\u00A3' : code === 'JPY' ? '\u00A5' : code === 'INR' ? '\u20B9' : '$';
+        return symbol + (Number.isInteger(n) ? String(n) : n.toFixed(2));
+    }
+
     function variantsOf(p) {
         if (!p || !Array.isArray(p.variants)) return [];
         var out = [];
@@ -114,7 +133,7 @@
             sku: str(p.sku),
             price: num(p.price),
             compareAtPrice: p.oldPrice != null ? num(p.oldPrice) : null,
-            currency: 'USD',
+            currency: currencyOf(p, opts),
             description: str(p.description),
             specifications: specsOf(p),
             images: imagesOf(p),
@@ -139,7 +158,7 @@
             'Product: ' + (ctx.productName || '[unnamed]'),
             'Category: ' + (ctx.category || 'general'),
             ctx.brand ? 'Brand: ' + ctx.brand : '',
-            'Price: $' + ctx.price + (ctx.compareAtPrice ? ' (usually $' + ctx.compareAtPrice + ')' : ''),
+            'Price: ' + money(ctx.price, ctx.currency) + (ctx.compareAtPrice ? ' (usually ' + money(ctx.compareAtPrice, ctx.currency) + ')' : ''),
             'Rating: ' + ctx.rating + '/5 from ' + ctx.reviewCount + ' verified buyers',
             ctx.sku ? 'SKU: ' + ctx.sku : ''
         ];

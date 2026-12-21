@@ -755,10 +755,12 @@
             '</div>' +
             '<div><div class="panel editor-preview"><div class="panel__head panel__head--plain"><span class="t-label">Shelf preview</span></div><div class="panel__body" id="edPrev"></div><div class="panel__foot fs-xs t-mute">' + (isNew ? 'Goes live the moment you save.' : 'Live on the shelf after Save.') + '</div></div></div></div>';
 
+        var dirty = { value: false };
         var d = App.drawer.open({
             title: isNew ? 'Add product' : 'Edit - ' + p.name,
             sub: isNew ? 'A new shelf listing, AI-ready' : 'Product #' + p.id + (p._overridden ? ' - edited by admin' : ' - base catalogue data'),
             wide: true,
+            guard: function () { return dirty.value; },
             body: body,
             foot: '<span class="spacer"></span><button class="btn" type="button" data-dc>Cancel</button>' +
                   '<button class="btn btn--primary" type="button" data-save>' + A().icon('save', 13) + (isNew ? 'Add to shelf' : 'Save changes') + '</button>',
@@ -880,6 +882,13 @@
                 drawSpecs();
                 drawVariants();
 
+                /* Dirty tracking for the discard guard: any change to the
+                   collected payload (text, gallery order, specs...) counts. */
+                var initial = JSON.stringify(collect());
+                function markDirty() { dirty.value = JSON.stringify(collect()) !== initial; }
+                root.addEventListener('input', markDirty);
+                root.addEventListener('change', markDirty);
+
                 function uploadFile(file, done) {
                     if (!file) return;
                     if (!window.API || typeof window.API.uploadFile !== 'function') { App.toast('Uploads are not available here', 'warn', 'Media'); return; }
@@ -901,11 +910,11 @@
 
                 q('#edImageFile').addEventListener('change', function () {
                     var self = this;
-                    uploadFile(this.files && this.files[0], function (url) { q('#edImage').value = url; preview(); self.value = ''; });
+                    uploadFile(this.files && this.files[0], function (url) { q('#edImage').value = url; preview(); markDirty(); self.value = ''; });
                 });
                 q('#edGalleryFile').addEventListener('change', function () {
                     var self = this;
-                    uploadFile(this.files && this.files[0], function (url) { gallery.push(url); drawGallery(); preview(); self.value = ''; });
+                    uploadFile(this.files && this.files[0], function (url) { gallery.push(url); drawGallery(); preview(); markDirty(); self.value = ''; });
                 });
 
                 root.addEventListener('click', function (e) {
@@ -917,24 +926,24 @@
                     if ((t = e.target.closest('#edGalleryAdd'))) {
                         var url = q('#edGalleryUrl').value.trim();
                         if (!url) { q('#edGalleryUrl').focus(); return; }
-                        gallery.push(url); q('#edGalleryUrl').value = ''; drawGallery(); preview();
+                        gallery.push(url); q('#edGalleryUrl').value = ''; drawGallery(); preview(); markDirty();
                         return;
                     }
                     if ((t = e.target.closest('[data-media-up]'))) {
                         var i = Number(t.getAttribute('data-media-up'));
-                        if (i > 0) { var a1 = gallery[i - 1]; gallery[i - 1] = gallery[i]; gallery[i] = a1; drawGallery(); preview(); }
+                        if (i > 0) { var a1 = gallery[i - 1]; gallery[i - 1] = gallery[i]; gallery[i] = a1; drawGallery(); preview(); markDirty(); }
                         return;
                     }
                     if ((t = e.target.closest('[data-media-down]'))) {
                         var j = Number(t.getAttribute('data-media-down'));
-                        if (j < gallery.length - 1) { var a2 = gallery[j + 1]; gallery[j + 1] = gallery[j]; gallery[j] = a2; drawGallery(); preview(); }
+                        if (j < gallery.length - 1) { var a2 = gallery[j + 1]; gallery[j + 1] = gallery[j]; gallery[j] = a2; drawGallery(); preview(); markDirty(); }
                         return;
                     }
-                    if ((t = e.target.closest('[data-media-del]'))) { gallery.splice(Number(t.getAttribute('data-media-del')), 1); drawGallery(); preview(); return; }
-                    if ((t = e.target.closest('[data-add-spec]'))) { specs.push({ label: '', value: '' }); drawSpecs(); return; }
-                    if ((t = e.target.closest('[data-spec-del]'))) { specs.splice(Number(t.getAttribute('data-spec-del')), 1); drawSpecs(); return; }
-                    if ((t = e.target.closest('[data-add-variant]'))) { variants.push({ name: '', options: [] }); drawVariants(); return; }
-                    if ((t = e.target.closest('[data-var-del]'))) { variants.splice(Number(t.getAttribute('data-var-del')), 1); drawVariants(); }
+                    if ((t = e.target.closest('[data-media-del]'))) { gallery.splice(Number(t.getAttribute('data-media-del')), 1); drawGallery(); preview(); markDirty(); return; }
+                    if ((t = e.target.closest('[data-add-spec]'))) { specs.push({ label: '', value: '' }); drawSpecs(); markDirty(); return; }
+                    if ((t = e.target.closest('[data-spec-del]'))) { specs.splice(Number(t.getAttribute('data-spec-del')), 1); drawSpecs(); markDirty(); return; }
+                    if ((t = e.target.closest('[data-add-variant]'))) { variants.push({ name: '', options: [] }); drawVariants(); markDirty(); return; }
+                    if ((t = e.target.closest('[data-var-del]'))) { variants.splice(Number(t.getAttribute('data-var-del')), 1); drawVariants(); markDirty(); }
                 });
 
                 root.addEventListener('input', function (e) {
@@ -961,6 +970,7 @@
                         App.toast(c.name + ' updated - the shelf reflects it now', 'ok', 'Catalog');
                     }
                     App.badges();
+                    dirty.value = false;
                     App.drawer.close();
                     /* Product Details reads the same row - refresh it too or it
                        kept showing the values from before the edit. */
@@ -982,6 +992,7 @@
                                 q('#edMt').value = res.data.metaTitle || '';
                                 q('#edMd').value = res.data.metaDescription || '';
                                 q('#edKw').value = (res.data.keywords || []).join(', ');
+                                markDirty();
                                 App.toast('SEO package drafted - review and save', 'ai', 'AI Studio');
                                 return;
                             }
@@ -991,7 +1002,7 @@
                                 text: res.text,
                                 applyText: task === 'productDesc' ? 'Use description' : 'Keep for reference',
                                 onApply: function (current) {
-                                    if (task === 'productDesc') { q('#edDesc').value = String(current || '').trim(); preview(); App.toast('Description drafted - review and save', 'ai', 'AI Studio'); }
+                                    if (task === 'productDesc') { q('#edDesc').value = String(current || '').trim(); preview(); markDirty(); App.toast('Description drafted - review and save', 'ai', 'AI Studio'); }
                                 },
                                 onRedo: function (done) {
                                     ctx.AI.run(task, { product: snap }, { silent: true }).then(function (r2) { done(r2.text); });

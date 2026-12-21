@@ -321,12 +321,19 @@ S.deleteProduct = function (id) {
 
     var DAY = 86400000;
 
+    /* The storefront seeds two sample orders (TRD-DEMO-...) so a fresh visit
+       never looks broken. They are not sales and must never inflate revenue. */
+    function isDemoOrder(o) { return /^TRD-DEMO-/i.test(String((o && o.id) || '')); }
+    S.isDemoOrder = isDemoOrder;
+
     S.orderKpis = function () {
         var list = S.orders();
-        var k = { total: list.length, revenue: 0, units: 0, open: 0, paid: 0, byStatus: {}, stuck: [] };
+        var k = { total: 0, revenue: 0, units: 0, open: 0, paid: 0, byStatus: {}, stuck: [] };
         var i, j, cut = Date.now() - 3 * DAY;
         for (i = 0; i < list.length; i++) {
             var o = list[i];
+            if (isDemoOrder(o)) continue;
+            k.total++;
             if (o.status !== 'cancelled' && o.status !== 'refunded') {
                 k.revenue += (o.total || 0);
                 k.paid++;
@@ -354,6 +361,7 @@ S.deleteProduct = function (id) {
             });
         }
         for (i = 0; i < list.length; i++) {
+            if (isDemoOrder(list[i])) continue;
             if (list[i].status === 'cancelled' || list[i].status === 'refunded') continue;
             var when = new Date(list[i].date).setHours(0, 0, 0, 0);
             for (var j = 0; j < out.length; j++) {
@@ -368,6 +376,7 @@ S.deleteProduct = function (id) {
         var list = S.orders();
         var map = {}, i, j;
         for (i = 0; i < list.length; i++) {
+            if (isDemoOrder(list[i])) continue;
             if (list[i].status === 'cancelled' || list[i].status === 'refunded') continue;
             var items = list[i].items || [];
             for (j = 0; j < items.length; j++) {
@@ -406,48 +415,71 @@ S.deleteProduct = function (id) {
     S.customers = function () {
         ensureCustomerSeed();
         var stored = read(K.customers, []).concat(read(K.manualCustomers, []));
-        var list = [], byKey = {}, i, j;
-        for (i = 0; i < stored.length; i++) {
-            var c = { id: stored[i].id, name: stored[i].name || '', email: stored[i].email || '', city: stored[i].city || '', country: stored[i].country || '', note: stored[i].note || '', createdAt: stored[i].createdAt || null, sources: ['admin'], orders: 0, spend: 0, lastAt: null };
-            if (stored[i].source === 'demo') { c.sources = ['demo']; }
-            list.push(c);
+        var list = [], byKey = {}, byEmail = {}, i;
+        /* One person can arrive as a server account, a manual contact, a
+           newsletter signup and an order buyer. Index both by email and by
+           name+city so those signals merge into one ledger row instead of
+           four duplicates. */
+        function index(c) {
             byKey[cKey(c.name, c.city)] = c;
+            if (c.email) byEmail[String(c.email).toLowerCase()] = c;
+        }
+        for (i = 0; i < stored.length; i++) {
+            var row = stored[i];
+            var rowEmail = String(row.email || '').toLowerCase();
+            var exist = rowEmail ? byEmail[rowEmail] : byKey[cKey(row.name, row.city)];
+            if (exist) {
+                if (!exist.name && row.name) exist.name = row.name;
+                if (!exist.city && row.city) exist.city = row.city;
+                if (!exist.country && row.country) exist.country = row.country;
+                if (row.note && String(exist.note || '').indexOf(row.note) < 0) exist.note = exist.note ? exist.note + ' ' + row.note : row.note;
+                if (row.createdAt && (!exist.createdAt || row.createdAt < exist.createdAt)) exist.createdAt = row.createdAt;
+                if (exist.sources.indexOf('admin') < 0 && row.source !== 'demo') exist.sources.push('admin');
+                index(exist);
+                continue;
+            }
+            var c = { id: row.id, name: row.name || '', email: row.email || '', city: row.city || '', country: row.country || '', note: row.note || '', createdAt: row.createdAt || null, sources: ['admin'], orders: 0, spend: 0, lastAt: null };
+            if (row.source === 'demo') c.sources = ['demo'];
+            list.push(c);
+            index(c);
         }
         /* newsletter signals */
         var nl = S.newsletter();
         for (i = 0; i < nl.length; i++) {
             var email = String(nl[i] || '').toLowerCase();
             if (!email) continue;
-            var hit = null;
-            for (j = 0; j < list.length; j++) if ((list[j].email || '').toLowerCase() === email) { hit = list[j]; break; }
+            var hit = byEmail[email];
             if (hit) { if (hit.sources.indexOf('newsletter') < 0) hit.sources.push('newsletter'); }
             else {
                 var nc = { id: 'nl-' + i, name: '', email: email, city: '', country: '', note: '', createdAt: null, sources: ['newsletter'], orders: 0, spend: 0, lastAt: null };
                 list.push(nc);
+                index(nc);
             }
         }
         /* signed-in account (if this browser holds one) */
         var acct = null;
         try { acct = JSON.parse(localStorage.getItem('user') || 'null'); } catch (e) { acct = null; }
         if (acct && acct.email) {
-            var found = null;
-            for (j = 0; j < list.length; j++) if ((list[j].email || '').toLowerCase() === String(acct.email).toLowerCase()) { found = list[j]; break; }
+            var found = byEmail[String(acct.email).toLowerCase()];
             if (found && found.sources.indexOf('account') < 0) found.sources.push('account');
             else if (!found) {
-                list.push({ id: 'acct', name: acct.displayName || acct.name || '', email: acct.email, city: '', country: '', note: '', createdAt: null, sources: ['account'], orders: 0, spend: 0, lastAt: null });
+                var ac = { id: 'acct', name: acct.displayName || acct.name || '', email: acct.email, city: '', country: '', note: '', createdAt: null, sources: ['account'], orders: 0, spend: 0, lastAt: null };
+                list.push(ac);
+                index(ac);
             }
         }
         /* order buyers */
         var orders = S.orders();
         for (i = 0; i < orders.length; i++) {
             var o = orders[i];
+            if (isDemoOrder(o)) continue;
             var sh = o.shipping || {};
-            var k = cKey(sh.name, sh.city);
-            var c2 = byKey[k];
+            var shEmail = String(sh.email || '').toLowerCase();
+            var c2 = shEmail ? byEmail[shEmail] : byKey[cKey(sh.name, sh.city)];
             if (!c2) {
-                c2 = { id: 'buyer-' + i, name: sh.name || 'Guest', email: '', city: sh.city || '', country: sh.country || '', note: '', createdAt: o.date, sources: ['orders'], orders: 0, spend: 0, lastAt: null };
-                byKey[k] = c2;
+                c2 = { id: 'buyer-' + i, name: sh.name || 'Guest', email: sh.email || '', city: sh.city || '', country: sh.country || '', note: '', createdAt: o.date, sources: ['orders'], orders: 0, spend: 0, lastAt: null };
                 list.push(c2);
+                index(c2);
             }
             if (c2.sources.indexOf('orders') < 0) c2.sources.push('orders');
             if (o.status !== 'cancelled' && o.status !== 'refunded') {
@@ -532,7 +564,8 @@ S.deleteProduct = function (id) {
 
     S.newsletterAdd = function (email) {
         email = String(email || '').trim().toLowerCase();
-        if (!email) return false;
+        /* The list feeds real campaigns - garbage addresses never enter it. */
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return false;
         var list = S.newsletter();
         if (list.indexOf(email) >= 0) return false;
         list.push(email);
@@ -696,6 +729,10 @@ S.deleteDraft = function (id) {
         var cols = Object.keys(rows[0]);
         function cell(v) {
             var s = String(v == null ? '' : v);
+            /* Spreadsheet formula injection: Excel/Sheets execute cells that
+               start with = + - @ (or a control char). Prefix a quote so an
+               exported customer name can never become a formula. */
+            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
             return (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0) ? '"' + s.replace(/"/g, '""') + '"' : s;
         }
         var lines = [cols.join(',')];
@@ -720,15 +757,22 @@ S.deleteDraft = function (id) {
     /* ================= DANGER ZONE ================= */
 
 S.resetAll = function () {
-        localStorage.removeItem(K.settings);
-        localStorage.removeItem(K.products);
-        localStorage.removeItem(K.customers);
-        localStorage.removeItem(K.content);
-        localStorage.removeItem(K.blog);
-        localStorage.removeItem(K.ai);
-        localStorage.removeItem(K.log);
-        localStorage.removeItem(K.creds);
-        localStorage.removeItem(K.orders);
+        var keys = [K.settings, K.products, K.customers, K.manualCustomers, K.customerTombs,
+            K.content, K.blog, K.ai, K.log, K.creds, K.orders, K.newsletter, K.reviews];
+        var i;
+        for (i = 0; i < keys.length; i++) {
+            try { localStorage.removeItem(keys[i]); } catch (e) { /* storage blocked */ }
+        }
+        /* Sweep the rest of this store's cache (catalog cache, paging cursors,
+           versions) - "Wipe ALL admin data" left those behind. */
+        try {
+            var extra = [];
+            for (i = 0; i < localStorage.length; i++) {
+                var key = localStorage.key(i);
+                if (key && key.indexOf('trendaryo_') === 0) extra.push(key);
+            }
+            for (i = 0; i < extra.length; i++) localStorage.removeItem(extra[i]);
+        } catch (e) { /* storage blocked */ }
     };
 
 })();

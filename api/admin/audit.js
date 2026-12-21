@@ -5,8 +5,10 @@ const { requireAdmin } = require('../_lib/auth');
 
 module.exports = async function handler(req, res) {
   if (handleCors(req, res)) return;
+  /* requireAdmin already sends 401/403 - a second json() here double-sent
+     the response. */
   const admin = await requireAdmin(req, res);
-  if (!admin) return res.status(403).json({ error: { message: 'Admin required' } });
+  if (!admin) return;
   if (req.method !== 'GET') return res.status(405).json({ error: { message: 'Method not allowed' } });
 
   try {

@@ -49,7 +49,11 @@
         return A.money(v, cur);
     };
     App.n = function (v) { return A.number(v); };
-    App.compact = function (v) { return A.moneyCompact(v); };
+    App.compact = function (v) {
+        var cur = 'USD';
+        try { cur = st().settings().currency || 'USD'; } catch (e) { /* default */ }
+        return A.moneyCompact(v, cur);
+    };
     App.ago = function (iso) {
         var d = A.toDate(iso);
         if (!d) return '-';
@@ -99,6 +103,8 @@
     /* ================= confirm modal =================
        App.confirm({ title, message, okText, danger }) -> Promise<boolean> */
 
+    var openConfirms = [];
+
     App.confirm = function (opts) {
         opts = opts || {};
         return new Promise(function (resolve) {
@@ -114,10 +120,13 @@
                 '</div></div>';
             document.body.appendChild(wrap);
             function done(val) {
+                var idx = openConfirms.indexOf(done);
+                if (idx >= 0) openConfirms.splice(idx, 1);
                 if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
                 document.removeEventListener('keydown', onKey);
                 resolve(val);
             }
+            openConfirms.push(done);
             function onKey(e) { if (e.key === 'Escape') done(false); }
             wrap.addEventListener('click', function (e) {
                 if (e.target === wrap) done(false);
@@ -126,6 +135,16 @@
             });
             document.addEventListener('keydown', onKey);
         });
+    };
+
+    /* A confirm belongs to the view that opened it: navigating away closes it
+       (resolving false) instead of leaving a dead modal over the next view. */
+    App.closeModals = function () {
+        var pending = openConfirms.slice();
+        openConfirms = [];
+        for (var i = 0; i < pending.length; i++) {
+            try { pending[i](false); } catch (e) { /* already closed */ }
+        }
     };
 
     /* ================= drawer (right side panel) =================
@@ -137,7 +156,8 @@
         isOpen: function () { return !!drawerState; },
         open: function (opts) {
             opts = opts || {};
-            App.drawer.close();
+            /* Replacing a drawer is intentional; don't prompt on top of it. */
+            App.drawer.close(true);
             var overlay = document.createElement('div');
             overlay.className = 'tl-overlay';
             var drawer = document.createElement('aside');
@@ -155,12 +175,29 @@
             drawer.querySelector('[data-dclose]').addEventListener('click', close);
             function onKey(e) { if (e.key === 'Escape') close(); }
             document.addEventListener('keydown', onKey);
-            drawerState = { overlay: overlay, drawer: drawer, onKey: onKey };
+            drawerState = { overlay: overlay, drawer: drawer, onKey: onKey, guard: opts.guard || null, asking: false };
             if (opts.onMount) opts.onMount(drawer);
             return { root: drawer, close: close };
         },
-        close: function () {
+        close: function (force) {
             if (!drawerState) return;
+            /* A guarded drawer (an editor with unsaved work) asks before it is
+               thrown away. Route changes pass force=true. */
+            if (!force && drawerState.guard && drawerState.guard()) {
+                if (drawerState.asking) return;
+                drawerState.asking = true;
+                App.confirm({
+                    title: 'Discard unsaved changes?',
+                    message: '<p class="t-body">This panel has edits that were not saved.</p>',
+                    okText: 'Discard',
+                    danger: true
+                }).then(function (ok) {
+                    if (!drawerState) return;
+                    drawerState.asking = false;
+                    if (ok) App.drawer.close(true);
+                });
+                return;
+            }
             document.removeEventListener('keydown', drawerState.onKey);
             if (drawerState.overlay.parentNode) drawerState.overlay.parentNode.removeChild(drawerState.overlay);
             if (drawerState.drawer.parentNode) drawerState.drawer.parentNode.removeChild(drawerState.drawer);
@@ -456,6 +493,9 @@
         var V = views();
         var r = App.parseHash();
         var id = r.view;
+        /* Keep the unknown path around: silently showing the dashboard made a
+           broken link look like it worked. */
+        var missing = !V[id] && id !== 'dashboard' ? id : null;
         if (!V[id]) {
             id = 'dashboard';
             r = { view: 'dashboard', param: null, query: {} };
@@ -467,8 +507,8 @@
         if (!root) return;
         var title = document.getElementById('tlTitle');
         var sub = document.getElementById('tlSub');
-        if (title) title.textContent = v.title || id;
-        if (sub) sub.textContent = v.sub || '';
+        if (title) title.textContent = missing ? 'Not found' : (v.title || id);
+        if (sub) sub.textContent = missing ? 'No view matches #/' + missing : (v.sub || '');
         /* Sub-routes light up their parent module in the sidebar. */
         var navId = id === 'product-detail' ? 'products' : id;
         var items = document.querySelectorAll('.nav-item[data-nav]');
@@ -476,7 +516,8 @@
             if (items[i].getAttribute('data-nav') === navId) items[i].classList.add('is-active');
             else items[i].classList.remove('is-active');
         }
-        App.drawer.close();
+        App.drawer.close(true);
+        App.closeModals();
         /* Views attach listeners to this root (and to rows inside it) and the
            shell has no unmount hook, so re-using one node stacked handlers:
            one click ran an action once per past render (double AI runs, an
@@ -486,6 +527,15 @@
         var fresh = root.cloneNode(false);
         root.parentNode.replaceChild(fresh, root);
         root = fresh;
+        if (missing) {
+            root.innerHTML = '<div class="empty"><div class="empty__icon">' + A.icon('compass', 20) + '</div>' +
+                '<h3>Page not found</h3><p>No admin view matches <code>#/' + App.esc(missing) + '</code>.</p>' +
+                '<a class="btn btn--sm" href="#/dashboard" style="margin-top:12px;">Back to the dashboard</a></div>';
+            App.badges();
+            closeMobile();
+            window.scrollTo(0, 0);
+            return;
+        }
         try {
             v.render(root, App.ctx());
         } catch (err) {
@@ -528,6 +578,10 @@
         'Summarize the open orders'
     ];
 
+    /* The conversation survives closing the drawer (Ctrl+K used to start a
+       brand new chat every time). Entries are ready-to-render HTML. */
+    var copilotLog = [];
+
     App.copilot = function () {
         var engine = ai();
         var stat = engine ? engine.status() : { mode: 'offline', providerLabel: 'Offline Studio', model: 'trendaryo-studio-v1' };
@@ -535,12 +589,14 @@
         for (var i = 0; i < CHIPS.length; i++) {
             chips += '<button class="chip" type="button" data-q="' + App.esc(CHIPS[i]) + '">' + App.esc(CHIPS[i]) + '</button>';
         }
+        var history = '';
+        for (var h = 0; h < copilotLog.length; h++) history += copilotLog[h];
         App.drawer.open({
             title: 'Copilot',
             sub: stat.mode === 'live' ? 'Live - ' + stat.providerLabel + ' (' + stat.model + ')' : 'Offline Studio - built-in, answers from live store data',
             body: '<div class="tl-chat" id="tlChat">' +
-                    '<div class="tl-msg tl-msg--ai"><div class="tl-msg__text">Ask anything about the store. I answer from the live data on this device' +
-                    (stat.mode === 'live' ? ' through ' + App.esc(stat.providerLabel) + '.' : ' - revenue, orders, stock, customers, SEO coverage, top sellers.') + '</div></div>' +
+                    (history || '<div class="tl-msg tl-msg--ai"><div class="tl-msg__text">Ask anything about the store. I answer from the live data on this device' +
+                    (stat.mode === 'live' ? ' through ' + App.esc(stat.providerLabel) + '.' : ' - revenue, orders, stock, customers, SEO coverage, top sellers.') + '</div></div>') +
                 '</div>' +
                 '<div class="chip-row" style="margin-top:12px;">' + chips + '</div>',
             foot: '<input class="input" id="tlChatInput" type="text" placeholder="Ask about revenue, orders, stock, customers, SEO..." aria-label="Ask the copilot">' +
@@ -556,21 +612,34 @@
                     log.scrollTop = log.scrollHeight;
                     return row;
                 }
+                function remember(q, html) {
+                    copilotLog.push('<div class="tl-msg tl-msg--admin"><div class="tl-msg__text">' + App.esc(q) + '</div></div>' +
+                        '<div class="tl-msg tl-msg--ai"><div class="tl-msg__text">' + html + '</div></div>');
+                }
                 function send(q) {
                     q = String(q || '').trim();
                     if (!q) return;
+                    /* The engine script can fail to load - say so instead of
+                       throwing on engine.run. */
+                    if (!engine || typeof engine.run !== 'function') {
+                        App.toast('The AI engine did not load - reload the page and try again', 'danger', 'Copilot');
+                        return;
+                    }
                     addMsg('admin', App.esc(q));
                     var pending = addMsg('ai', '<span class="spinner spinner--ai"></span> Reading the live data...');
                     engine.run('copilot', { question: q, snapshot: App.snapshot() }, { silent: true }).then(function (res) {
-                        if (!log.parentNode) return;
                         var html = App.esc(res.text).replace(/\n/g, '<br>');
                         html += '<div class="ai-meta">' + App.esc(res.provider) + ' - ' + res.ms + 'ms</div>';
                         if (res.fallbackError) html += '<div class="badge badge--warn" style="margin-top:6px;">Live provider failed - Offline Studio answered</div>';
+                        remember(q, html);
+                        if (!log.parentNode) return;
                         pending.querySelector('.tl-msg__text').innerHTML = html;
                         log.scrollTop = log.scrollHeight;
                     }, function (err) {
+                        var msg = '<span class="text-danger">' + App.esc(String((err && err.message) || err)) + '</span>';
+                        remember(q, msg);
                         if (!log.parentNode) return;
-                        pending.querySelector('.tl-msg__text').innerHTML = '<span class="text-danger">' + App.esc(String((err && err.message) || err)) + '</span>';
+                        pending.querySelector('.tl-msg__text').innerHTML = msg;
                     });
                 }
                 root.querySelector('#tlChatSend').addEventListener('click', function () { send(input.value); input.value = ''; });
@@ -585,6 +654,18 @@
             }
         });
     };
+
+    /* ================= cross-tab sync =================
+       Two admin tabs used to drift apart: writes in one were invisible in the
+       other until a reload. Storage events fire only in the other tabs, so
+       re-routing here never loops. */
+    var onStorageChange = App.debounce(function () {
+        if (App.current) App.route();
+    }, 400);
+    window.addEventListener('storage', function (e) {
+        if (!e.key || e.key.indexOf('trendaryo_') !== 0) return;
+        onStorageChange();
+    });
 
     /* ================= boot ================= */
 

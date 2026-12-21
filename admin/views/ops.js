@@ -87,13 +87,7 @@
             root.innerHTML = U.head('Orders', k.total + ' orders on the ledger - ' + k.open + ' open right now',
                 '<button class="btn btn--sm" id="orExport" type="button">' + A().icon('download', 13) + 'Export CSV</button>') +
 
-            '<div class="grid grid--5" style="margin-bottom:16px;">' +
-                U.kpi('dollar', 'stat__icon--accent', 'Revenue on record', U.money(k.revenue), 'cancellations excluded') +
-                U.kpi('truck', 'stat__icon--warn', 'Open', String(k.open), 'in the pipeline') +
-                U.kpi('activity', k.stuck.length ? 'stat__icon--danger' : 'stat__icon--ok', 'Stuck 3+ days', String(k.stuck.length), 'processing with no movement') +
-                U.kpi('check', 'stat__icon--ok', 'Delivered', String(k.byStatus.delivered || 0), 'completed') +
-                U.kpi('package', '', 'Units', String(k.units), 'items across all orders') +
-            '</div>' +
+            '<div class="grid grid--5" id="orKpis" style="margin-bottom:16px;">' + kpiHtml(k) + '</div>' +
 
             '<div class="panel"><div class="toolbar">' +
                 '<div class="search">' + A().icon('search', 14) + '<input id="orQ" type="text" placeholder="Search order id, order number, customer or email..."></div>' +
@@ -174,6 +168,16 @@
         }
     };
 
+    /* The KPI strip lives outside the list body, so list mutations used to
+       leave the headline numbers stale. draw() re-renders it from live data. */
+    function kpiHtml(k) {
+        return U.kpi('dollar', 'stat__icon--accent', 'Revenue on record', U.money(k.revenue), 'cancellations excluded') +
+            U.kpi('truck', 'stat__icon--warn', 'Open', String(k.open), 'in the pipeline') +
+            U.kpi('activity', k.stuck.length ? 'stat__icon--danger' : 'stat__icon--ok', 'Stuck 3+ days', String(k.stuck.length), 'processing with no movement') +
+            U.kpi('check', 'stat__icon--ok', 'Delivered', String(k.byStatus.delivered || 0), 'completed') +
+            U.kpi('package', '', 'Units', String(k.units), 'items across all orders');
+    }
+
     function filteredOrders(S) {
         var list = S.orders();
         var out = [], i;
@@ -216,6 +220,8 @@
         var S = ctx.S, App = ctx.App;
         var body = App.fresh(root.querySelector('#orBody'));
         var list = filteredOrders(S);
+        var kpiEl = root.querySelector('#orKpis');
+        if (kpiEl) kpiEl.innerHTML = kpiHtml(S.orderKpis());
 
         if (stO.mode === 'board') {
             var stages = ['pending', 'confirmed', 'processing', 'packed', 'shipped', 'delivered', 'cancelled', 'refunded'];
@@ -227,7 +233,7 @@
                 bh += '<div class="kanban__col" data-stage="' + stage + '"><div class="kanban__head">' + stage + '<span class="kanban__count">' + colOrders.length + '</span></div><div class="kanban__list">';
                 for (var ci = 0; ci < colOrders.length; ci++) {
                     var co = colOrders[ci];
-                    bh += '<div class="kanban__card" draggable="true" data-oid="' + U.esc(co.id) + '"><div class="mono-id fs-xs">' + U.esc(co.id) + '</div>' +
+                    bh += '<div class="kanban__card" draggable="true" data-oid="' + U.esc(co.id) + '"><div class="mono-id fs-xs">' + U.esc(co.orderNumber || co.id) + '</div>' +
                         '<div class="fs-sm fw-600 mt-1 t-truncate">' + U.esc((co.shipping && co.shipping.name) || 'Guest') + '</div>' +
                         '<div class="row row--between mt-1"><span class="fs-xs t-mute">' + App.ago(co.date) + '</span><span class="fs-sm fw-600">' + U.money(co.total) + '</span></div></div>';
                 }
@@ -292,7 +298,7 @@
             h += '<div class="card-row"><div class="card-row__check"><label class="check"><input type="checkbox" data-osel="' + U.esc(o.id) + '"></label></div>' +
                 '<div class="card-row__main">' +
                     '<div class="card-row__topline">' +
-                        '<div class="card-row__title"><div class="mono-id">' + U.esc(o.id) + '</div>' +
+                        '<div class="card-row__title"><div class="mono-id">' + U.esc(o.orderNumber || o.id) + '</div>' +
                         '<div class="table__secondary">' + U.esc((o.shipping && o.shipping.name) || 'Guest') + ' - ' + U.esc(((o.shipping && o.shipping.city) || '') + ((o.shipping && o.shipping.country) ? ', ' + o.shipping.country : '')) + ' - ' + (o.items || []).length + ' items - ' + App.ago(o.date) + '</div></div>' +
                         '<div class="card-row__side"><span class="card-row__price">' + U.money(o.total) + '</span>' +
                         '<div class="card-row__actions">' +
@@ -396,8 +402,8 @@
         }
 
         App.drawer.open({
-            title: o.id,
-            sub: 'Placed ' + App.dateTime(o.date) + (o.eta ? ' - ETA ' + App.date(o.eta) : ''),
+            title: o.orderNumber || o.id,
+            sub: (o.orderNumber && o.orderNumber !== o.id ? '#' + o.id + ' - ' : '') + 'Placed ' + App.dateTime(o.date) + (o.eta ? ' - ETA ' + App.date(o.eta) : ''),
             body: notice + '<div class="pipeline" style="margin-bottom:16px;">' + pipe + '</div>' +
                 '<div class="grid grid--2" style="margin-bottom:16px;">' +
                     '<div><div class="t-label" style="margin-bottom:6px;">Ship to</div><div class="fs-sm">' + U.esc(sh.name || '-') + '<br>' + U.esc(sh.address || '') + '<br>' + U.esc((sh.city || '') + (sh.country ? ', ' + sh.country : '')) + '</div></div>' +

@@ -325,7 +325,9 @@
                 var patch = {};
                 if (settings.storeName != null) patch.storeName = settings.storeName;
                 if (settings.lowStock != null) patch.lowStock = settings.lowStock;
-                if (settings.currency != null) patch.currency = settings.currency.toUpperCase();
+                /* String(): a numeric currency code used to abort the whole
+                   hydration with "toUpperCase is not a function". */
+                if (settings.currency != null) patch.currency = String(settings.currency).toUpperCase();
                 if (settings.announcement != null) patch.announcement = settings.announcement;
                 if (settings.taxRatesByCountry != null) patch.taxRatesByCountry = settings.taxRatesByCountry;
                 if (settings.taxRatesByRegion != null) patch.taxRatesByRegion = settings.taxRatesByRegion;
@@ -354,6 +356,15 @@
             }
         });
     }
+
+    /* Full pull from the backend + repaint. The dashboard Refresh button used
+       to only re-render the local cache. */
+    window.TrendaryoAdminSync = window.TrendaryoAdminSync || {};
+    window.TrendaryoAdminSync.reloadAll = function () {
+        return loadAll().then(function () {
+            if (App && App.route) App.route();
+        });
+    };
 
     /* ================= WRITE-THROUGH HOOKS ================= */
 

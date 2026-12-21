@@ -29,6 +29,18 @@
         var apiKey = root.querySelector('#cjKey').value.trim();
         var markup = parseFloat(root.querySelector('#cjMarkup').value) || 2;
         var autoFulfill = root.querySelector('#cjAuto').checked;
+        /* Validate before writing: a typo'd email used to be saved and then
+           every CJ call failed with a confusing upstream error. */
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            app().toast('Enter a valid CJ email address (or leave it blank)', 'warn', 'Suppliers');
+            root.querySelector('#cjEmail').focus();
+            return;
+        }
+        if (!(markup >= 1)) {
+            app().toast('Price markup must be at least 1x', 'warn', 'Suppliers');
+            root.querySelector('#cjMarkup').focus();
+            return;
+        }
         window.API.request('/admin/supplier', { method: 'PUT', body: { email: email, apiKey: apiKey || undefined, markup: markup, autoFulfill: autoFulfill } }).then(function () {
             st.configured = true;
             app().toast('CJ settings saved', 'ok', 'Suppliers');
@@ -69,15 +81,27 @@
     }
 
     function syncTracking(root) {
-        st.syncMsg = 'Syncing...'; drawResults(root);
+        /* The button stayed live during the request (double submits) and the
+           status line was never redrawn, so it read "Syncing..." forever. */
+        if (st.syncing) return;
+        st.syncing = true;
+        var btn = root.querySelector('#cjSync');
+        var msg = root.querySelector('#cjSyncMsg');
+        if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Syncing...'; }
+        st.syncMsg = 'Syncing...';
+        if (msg) msg.textContent = st.syncMsg;
+        function finish(text, kind) {
+            st.syncing = false;
+            st.syncMsg = text;
+            if (msg) msg.textContent = text;
+            if (btn) { btn.disabled = false; btn.innerHTML = A().icon('refresh', 13) + 'Sync tracking'; }
+            if (kind) app().toast(text, kind, 'Suppliers');
+        }
         window.API.request('/admin/supplier-sync', { method: 'POST' }).then(function (res) {
             var d = (res && res.data) || {};
-            st.syncMsg = 'Updated ' + (d.updated || 0) + ' order(s)';
-            app().toast(st.syncMsg, 'ok', 'Suppliers');
-            drawResults(root);
+            finish('Updated ' + (d.updated || 0) + ' order(s)', 'ok');
         }, function (err) {
-            st.syncMsg = (err && err.message) || 'Sync failed';
-            drawResults(root);
+            finish((err && err.message) || 'Sync failed', 'danger');
         });
     }
 
@@ -215,7 +239,7 @@
             root.querySelector('#cjSave').addEventListener('click', function () { saveSettings(root); });
             root.querySelector('#cjSearch').addEventListener('click', function () { search(root); });
             root.querySelector('#cjQ').addEventListener('keydown', function (e) { if (e.key === 'Enter') search(root); });
-            root.querySelector('#cjSync').addEventListener('click', function () { syncTracking(root); root.querySelector('#cjSyncMsg').textContent = st.syncMsg; });
+            root.querySelector('#cjSync').addEventListener('click', function () { syncTracking(root); });
             root.querySelector('#slaReload').addEventListener('click', function () { loadSla(root); });
 
             loadSettings(root);
