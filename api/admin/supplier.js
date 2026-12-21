@@ -16,7 +16,7 @@ module.exports = async function handler(req, res) {
     if (req.method === 'GET') {
       const s = await cj.getSettings(db);
       return res.status(200).json({
-        data: { configured: !!(s && s.email && s.apiKey), email: s && s.email ? s.email : null, markup: s && s.markup ? s.markup : 2, autoFulfill: !!(s && s.autoFulfill) },
+        data: { configured: !!(s && s.apiKey), email: s && s.email ? s.email : null, markup: s && s.markup ? s.markup : 2, autoFulfill: !!(s && s.autoFulfill) },
       });
     }
 

@@ -25,6 +25,12 @@ module.exports = async function handler(req, res) {
     if (req.method === 'POST') {
       const b = req.body || {};
       if (!b.pid || !b.name) return res.status(400).json({ error: { message: 'pid and name are required' } });
+      /* One product per CJ item: a second click after the request finished
+         used to create a duplicate listing with the same SKU. */
+      const existing = await db.collection('products').where('supplierPid', '==', String(b.pid)).limit(1).get();
+      if (!existing.empty) {
+        return res.status(409).json({ error: { message: 'Already imported as product ' + existing.docs[0].id } });
+      }
       const s = (await cj.getSettings(db)) || {};
       const markup = Math.max(1, parseFloat(b.markup) || s.markup || 2);
       const price = Math.round((parseFloat(b.price) || 0) * markup * 100) / 100;

@@ -39,13 +39,18 @@ async function request(path, { method = 'GET', token, body, query } = {}) {
 
 async function getToken(db) {
   let s = await getSettings(db);
-  if (!s || !s.email || !s.apiKey) throw new Error('CJ not configured - add your email and API key first');
+  /* CJ authenticates with the API key alone (the docs' body is just
+     { apiKey }); requiring an email blocked accounts that only have a key. */
+  if (!s || !s.apiKey) throw new Error('CJ not configured - add your API key first');
   if (s.accessToken && s.tokenExpiry && Date.now() < new Date(s.tokenExpiry).getTime() - 60000) {
     return s.accessToken;
   }
-  const data = await request('/authentication/getAccessTokenV2', {
+  /* CJ's auth endpoint is /authentication/getAccessToken. The old
+     /getAccessTokenV2 path answers "Interface not found", so every CJ call
+     (search, import, fulfil, tracking sync) failed before it started. */
+  const data = await request('/authentication/getAccessToken', {
     method: 'POST',
-    body: { email: s.email, apiKey: s.apiKey },
+    body: { apiKey: s.apiKey },
   });
   const accessToken = data.accessToken;
   if (!accessToken) throw new Error('CJ did not return an access token - check your API key');

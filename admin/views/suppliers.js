@@ -99,7 +99,7 @@
         }
         window.API.request('/admin/supplier-sync', { method: 'POST' }).then(function (res) {
             var d = (res && res.data) || {};
-            finish('Updated ' + (d.updated || 0) + ' order(s)', 'ok');
+            finish('Updated ' + (d.updated || 0) + ' of ' + (d.checked || 0) + ' order(s)', 'ok');
         }, function (err) {
             finish((err && err.message) || 'Sync failed', 'danger');
         });

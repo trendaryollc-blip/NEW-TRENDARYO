@@ -10,16 +10,25 @@ const cj = require('../_lib/cj');
 async function syncTracking(db) {
   const snap = await db.collection('orders').where('fulfillment', '==', 'cj').get();
   let updated = 0;
+  let checked = 0;
   const results = [];
-  for (const doc of snap.docs) {
+  const docs = snap.docs;
+  for (let index = 0; index < docs.length; index++) {
+    const doc = docs[index];
     const o = { id: doc.id, ...doc.data() };
     if (!o.cjOrderId || o.status === 'delivered' || o.status === 'cancelled') continue;
+    /* CJ allows 1 request per second - without a gap every order after the
+       first failed with "Too Many Requests" and never got its tracking. */
+    if (checked) await new Promise((resolve) => setTimeout(resolve, 1100));
+    checked++;
     try {
       const detail = await cj.getOrderDetail(db, o.cjOrderId);
       const trackNumber = detail && (detail.trackNumber || (detail.tracking && detail.tracking.trackNumber));
       const logisticName = detail && (detail.logisticName || (detail.tracking && detail.tracking.logisticName));
       const patch = { fulfillmentStatus: (detail && detail.orderStatus) || o.fulfillmentStatus, updatedAt: new Date().toISOString() };
+      let changed = false;
       if (trackNumber && trackNumber !== o.trackingNumber) {
+        changed = true;
         patch.trackingNumber = trackNumber;
         patch.trackingCarrier = logisticName || o.trackingCarrier || '';
         if (canTransition(o.status || 'pending', 'shipped', 'system')) {
@@ -34,13 +43,15 @@ async function syncTracking(db) {
         }
       }
       await db.collection('orders').doc(o.id).set(patch, { merge: true });
-      updated++;
-      results.push({ orderId: o.id, trackNumber: trackNumber || null, status: patch.fulfillmentStatus });
+      /* Only count real changes - "Updated N" used to include orders that
+         had no tracking yet. */
+      if (changed) updated++;
+      results.push({ orderId: o.id, trackNumber: trackNumber || null, status: patch.fulfillmentStatus, changed });
     } catch (e) {
       results.push({ orderId: o.id, error: e.message });
     }
   }
-  return { updated, results };
+  return { updated, checked, results };
 }
 
 module.exports = async function handler(req, res) {
