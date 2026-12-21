@@ -11,8 +11,6 @@
     const state = {
         heroVisible: false,
         scrollProgress: 0,
-        mouseX: 0,
-        mouseY: 0,
         animationsComplete: false
     };
 
@@ -62,91 +60,9 @@
     }
 
     // Phase 2: Interactive Parallax (Mouse Movement)
-    function initInteractiveParallax() {
-        if (!window.gsap) return;
-
-        document.addEventListener('mousemove', (e) => {
-            const heroSection = document.getElementById('hero');
-            if (!heroSection) return;
-
-            const rect = heroSection.getBoundingClientRect();
-            const isInHero = e.clientY >= rect.top && e.clientY <= rect.bottom;
-
-            if (!isInHero) return;
-
-            // Normalize mouse position
-            const x = (e.clientX - window.innerWidth / 2) / (window.innerWidth / 2);
-            const y = (e.clientY - rect.top - rect.height / 2) / (rect.height / 2);
-
-            state.mouseX = x;
-            state.mouseY = y;
-
-            // Parallax effect on nebulas
-            gsap.to('#hero .hero-nebula--1', {
-                x: x * 40,
-                y: y * 30,
-                duration: 0.5,
-                ease: 'power2.out',
-                overwrite: 'auto'
-            });
-
-            gsap.to('#hero .hero-nebula--2', {
-                x: x * -35,
-                y: y * -25,
-                duration: 0.5,
-                ease: 'power2.out',
-                overwrite: 'auto'
-            });
-
-            gsap.to('#hero .hero-nebula--3', {
-                x: x * 25,
-                y: y * 20,
-                duration: 0.5,
-                ease: 'power2.out',
-                overwrite: 'auto'
-            });
-
-            // Subtle orbit ring tilt
-            gsap.to('#hero .hero-orbit-ring', {
-                rotateX: y * 8,
-                rotateY: x * 8,
-                duration: 0.6,
-                ease: 'power2.out',
-                overwrite: 'auto',
-                transformPerspective: 1000
-            });
-
-            // Pod magnetic effect — REMOVED (pods must stay fixed in position;
-            // the gentle CSS bob on .pod-wrap is the only pod motion).
-        });
-
-        // Reset on mouse leave
-        document.addEventListener('mouseleave', () => {
-            gsap.to('#hero .hero-nebula', {
-                x: 0,
-                y: 0,
-                duration: 0.8,
-                ease: 'power2.out',
-                overwrite: 'auto'
-            });
-
-            gsap.to('#hero .hero-orbit-ring', {
-                rotateX: 0,
-                rotateY: 0,
-                duration: 0.8,
-                ease: 'power2.out',
-                overwrite: 'auto'
-            });
-
-            gsap.to('#hero .product-pod', {
-                x: 0,
-                y: 0,
-                duration: 0.8,
-                ease: 'power2.out',
-                overwrite: 'auto'
-            });
-        });
-    }
+    // The old hero's nebula / orbit-ring / product-pod layers no longer exist
+    // (the hero is the 3D product stage now), so the parallax that targeted
+    // them has been removed. The 3D scene handles its own pointer parallax.
         // Phase 3: Scroll-Triggered Animations - scrub removed (scrub:1 makes
         // scroll feel "stuck" because content lags the wheel by ~1s). One-shot
         // reveals only; the hero's 3D scene drives its own motion now.
@@ -348,7 +264,6 @@
             console.log('✨ Initializing storytelling animations...');
 
             // Initialize all phases
-            initInteractiveParallax();
             initScrollAnimations();
             initBreathingAnimation();
             initTextAnimations();
