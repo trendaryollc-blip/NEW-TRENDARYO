@@ -568,11 +568,6 @@
             scrollTrigger: { trigger: '#testimonials', start: 'top 85%', once: true },
             opacity: 0, y: 28, duration: 0.55, stagger: 0.08, ease: 'power2.out', overwrite: 'auto'
         });
-
-        gsap.from('#blackhole .bh-inner > *', {
-            scrollTrigger: { trigger: '#blackhole', start: 'top 85%', once: true },
-            opacity: 0, y: 24, duration: 0.55, stagger: 0.08, ease: 'power2.out', overwrite: 'auto'
-        });
         }
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initCosmicSections);
         else initCosmicSections();
@@ -591,18 +586,9 @@
         /* ── Starfield — disabled, bg.js Three.js canvas handles this ── */
         // const canvas = document.getElementById('hero-starfield'); // hidden via CSS
 
-        /* Initial hidden state FIRST (no flash), then the entrance timeline */
-        gsap.set(['#hero .hero-eyebrow-wrap', '#hero-tagline', '#hero .hero-stats',
-                  '#hero .hero-cta-row', '#hero .hero-proof'],
-                  { y: 28 });
-
-        /* ── GSAP entrance timeline — eyebrow → promise → proof → action ── */
-        const tl = gsap.timeline({ defaults: { ease: 'power3.out' } });
-        tl.to('#hero .hero-eyebrow-wrap',   { opacity: 1, y: 0, duration: 0.7, delay: 0.15 }, 0)
-          .to('#hero-tagline',             { opacity: 1, y: 0, duration: 0.8 }, '-=0.35')
-          .to('#hero .hero-stats',         { opacity: 1, y: 0, duration: 0.7 }, '-=0.45')
-          .to('#hero .hero-cta-row',       { opacity: 1, y: 0, duration: 0.6 }, '-=0.45')
-          .to('#hero .hero-proof',         { opacity: 1, y: 0, duration: 0.6 }, '-=0.4');
+        /* The old hero's entrance timeline (eyebrow → promise → proof →
+           action) has been removed with the hero rebuild: none of those
+           elements exist any more and GSAP warned for each one on load. */
 
         /* ── Magnetic pod hover — REMOVED by design decision:
            pods must stay fixed in position. The gentle CSS bob on
