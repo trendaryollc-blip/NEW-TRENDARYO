@@ -220,37 +220,10 @@
     function initEmotionalArc() { return; }
 
     // Phase 10: Reveal Hidden Elements on Scroll
-    function initHiddenElementReveals() {
-        if (!window.gsap || !window.ScrollTrigger) return;
-
-        gsap.registerPlugin(ScrollTrigger);
-
-        // Reveal constellations section
-        gsap.from('#constellations .cs-eyebrow', {
-            scrollTrigger: {
-                trigger: '#constellations',
-                start: 'top 80%',
-                markers: false
-            },
-            opacity: 0,
-            y: 20,
-            duration: 0.6,
-            ease: 'power3.out'
-        });
-
-        gsap.from('#constellations .cs-title', {
-            scrollTrigger: {
-                trigger: '#constellations',
-                start: 'top 80%',
-                markers: false
-            },
-            opacity: 0,
-            y: 30,
-            duration: 0.7,
-            ease: 'power3.out',
-            delay: 0.2
-        });
-    }
+    // The constellation copy these reveals targeted (.cs-eyebrow / .cs-title)
+    // no longer exists on the homepage, so every load logged a GSAP warning
+    // for the missing targets. Nothing here is left to animate.
+    function initHiddenElementReveals() { return; }
 
     // Initialize all animations
     function init() {
