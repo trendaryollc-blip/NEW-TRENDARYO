@@ -261,6 +261,9 @@
                 '</div></div>';
         }
         h += '</div>';
+        if (window.TrendaryoAdminSync && window.TrendaryoAdminSync.hasMore && window.TrendaryoAdminSync.hasMore('products')) {
+            h += '<div style="padding:14px;text-align:center;"><button class="btn btn--sm" data-more-products type="button">Load more products</button></div>';
+        }
         el.innerHTML = h;
 
         var selAll = el.querySelector('#prSelAll');
@@ -272,6 +275,13 @@
         el.addEventListener('change', function (e) { if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-sel')) updateBulkBar(root, ctx); });
         el.addEventListener('click', function (e) {
             var t;
+            if ((t = e.target.closest('[data-more-products]'))) {
+                t.disabled = true;
+                window.TrendaryoAdminSync.loadMore('products').then(function (ok) {
+                    if (ok) { drawRows(root, ctx); app().badges(); } else t.disabled = false;
+                });
+                return;
+            }
             if ((t = e.target.closest('[data-details]'))) { location.hash = '#/product-detail/' + encodeURIComponent(t.getAttribute('data-details')); return; }
             if ((t = e.target.closest('[data-blog]'))) { location.hash = '#/blog/generate?product=' + encodeURIComponent(t.getAttribute('data-blog')); return; }
             if ((t = e.target.closest('[data-linked]'))) { location.hash = '#/product-detail/' + encodeURIComponent(t.getAttribute('data-linked')); return; }

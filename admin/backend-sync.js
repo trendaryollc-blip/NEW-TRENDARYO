@@ -230,20 +230,38 @@
         return api().request(url);
     }
 
+    /* ================= PAGING =================
+       The dashboard used to hydrate everything with limit=500 and had no way
+       to reach rows beyond that. Each list keeps the server's page cursor so
+       views can offer "Load more" against the same endpoints. */
+    var PAGE_SIZE = 100;
+    var paging = {};
+    function savePaging() { lsSet('trendaryo_admin_paging', paging); }
+    function notePaging(kind, res) {
+        var pg = res && res.pagination;
+        if (!pg) return;
+        paging[kind] = {
+            page: Number(pg.page) || 1,
+            pages: Number(pg.pages) || 1,
+            total: Number(pg.total) || 0,
+            loading: false
+        };
+    }
+
     function loadAll() {
         if (!api()) return Promise.resolve();
 
         var jobs = {};
 
         var failed = function (e) { return { __failed: true, error: e }; };
-        jobs.products = api().getProducts(1, 500, { status: 'all' });
-        jobs.orders = getJSON('/admin/orders?limit=500');
-        jobs.users = getJSON('/admin/users?limit=500');
+        jobs.products = api().getProducts(1, PAGE_SIZE, { status: 'all' });
+        jobs.orders = getJSON('/admin/orders?page=1&limit=' + PAGE_SIZE);
+        jobs.users = getJSON('/admin/users?page=1&limit=' + PAGE_SIZE);
         jobs.settings = getJSON('/settings');
         jobs.newsletter = getJSON('/newsletter');
         jobs.reviews = api().request('/reviews');
         /* Drafts and published posts both live in the studio queue. */
-        jobs.blog = getJSON('/blog?status=all&limit=500');
+        jobs.blog = getJSON('/blog?status=all&page=1&limit=' + PAGE_SIZE);
 
         return Promise.all([
             jobs.products.catch(failed),
@@ -265,13 +283,20 @@
             };
 
             var rProducts = take(results[0], 'products');
-            if (rProducts) refreshProductCache((rProducts.data || []).map(mapProductToCatalog));
+            if (rProducts) {
+                refreshProductCache((rProducts.data || []).map(mapProductToCatalog));
+                notePaging('products', rProducts);
+            }
 
             var rOrders = take(results[1], 'orders');
-            if (rOrders) lsSet('trendaryo_orders', (rOrders.data || []).map(mapOrderToAdmin));
+            if (rOrders) {
+                lsSet('trendaryo_orders', (rOrders.data || []).map(mapOrderToAdmin));
+                notePaging('orders', rOrders);
+            }
 
             var rUsers = take(results[2], 'customers');
             if (rUsers) {
+                notePaging('users', rUsers);
                 var tombs = window.TrendaryoAdminStore ? window.TrendaryoAdminStore.customerTombstones() : [];
                 var users = (rUsers.data || []).map(mapUserToCustomer).filter(function (u) {
                     return tombs.indexOf(String(u.id)) < 0;
@@ -286,7 +311,11 @@
             if (rReviews) lsSet('trendaryo_reviews', (rReviews.data || []).map(mapReviewToAdmin));
 
             var rBlog = take(results[6], 'blog');
-            if (rBlog) lsSet('trendaryo_admin_blog', rBlog.data || []);
+            if (rBlog) {
+                lsSet('trendaryo_admin_blog', rBlog.data || []);
+                notePaging('blog', rBlog);
+            }
+            savePaging();
 
             var settingsRes = take(results[3], 'settings');
             var settings = settingsRes ? (settingsRes.data || null) : null;
@@ -462,6 +491,68 @@
             }).catch(notify);
         }
         window.TrendaryoAdminSync.reloadProducts = reloadProducts;
+
+        /* ---------- incremental hydration (Load more) ---------- */
+        function appendRows(kind, rows) {
+            rows = rows || [];
+            if (kind === 'products') {
+                /* Append to the raw base cache, not the merged catalogue -
+                   the override layer is applied on top of it. */
+                var curP = lsGet('trendaryo_catalog_cache', []);
+                var nextP = curP.concat(rows.map(mapProductToCatalog));
+                lsSet('trendaryo_catalog_cache', nextP);
+                lsSet('trendaryo_catalog_version', 'admin-' + Date.now());
+                if (window.TrendaryoProducts && typeof window.TrendaryoProducts.setBase === 'function') window.TrendaryoProducts.setBase(nextP);
+                return;
+            }
+            if (kind === 'orders') {
+                lsSet('trendaryo_orders', lsGet('trendaryo_orders', []).concat(rows.map(mapOrderToAdmin)));
+                return;
+            }
+            if (kind === 'users') {
+                var tombs = window.TrendaryoAdminStore ? window.TrendaryoAdminStore.customerTombstones() : [];
+                var curU = lsGet('trendaryo_admin_customers', []);
+                var seen = {};
+                for (var i = 0; i < curU.length; i++) seen[String(curU[i].id)] = 1;
+                var add = rows.map(mapUserToCustomer).filter(function (u) {
+                    if (tombs.indexOf(String(u.id)) >= 0 || seen[String(u.id)]) return false;
+                    seen[String(u.id)] = 1;
+                    return true;
+                });
+                lsSet('trendaryo_admin_customers', curU.concat(add));
+                return;
+            }
+            if (kind === 'blog') lsSet('trendaryo_admin_blog', lsGet('trendaryo_admin_blog', []).concat(rows));
+        }
+
+        window.TrendaryoAdminSync.hasMore = function (kind) {
+            var s = paging[kind];
+            return !!(s && s.page < s.pages);
+        };
+        window.TrendaryoAdminSync.paging = function (kind) { return paging[kind] || null; };
+        window.TrendaryoAdminSync.loadMore = function (kind) {
+            var s = paging[kind];
+            if (!s || s.loading || s.page >= s.pages || !api()) return Promise.resolve(false);
+            s.loading = true;
+            var next = s.page + 1;
+            var req = null;
+            if (kind === 'products') req = api().getProducts(next, PAGE_SIZE, { status: 'all' });
+            else if (kind === 'orders') req = getJSON('/admin/orders?page=' + next + '&limit=' + PAGE_SIZE);
+            else if (kind === 'users') req = getJSON('/admin/users?page=' + next + '&limit=' + PAGE_SIZE);
+            else if (kind === 'blog') req = getJSON('/blog?status=all&page=' + next + '&limit=' + PAGE_SIZE);
+            if (!req) { s.loading = false; return Promise.resolve(false); }
+            return req.then(function (r) {
+                appendRows(kind, (r && r.data) || []);
+                s.page = next;
+                s.loading = false;
+                savePaging();
+                return true;
+            }, function (err) {
+                s.loading = false;
+                if (App && App.toast) App.toast((err && err.message) || 'Could not load more', 'danger', 'Backend');
+                return false;
+            });
+        };
 
         var origSetOrderStatus = S.setOrderStatus;
         S.setOrderStatus = function (id, status, note) {

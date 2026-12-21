@@ -304,6 +304,9 @@
                 '</div></div>';
         }
         h += '</div>';
+        if (window.TrendaryoAdminSync && window.TrendaryoAdminSync.hasMore && window.TrendaryoAdminSync.hasMore('orders')) {
+            h += '<div style="padding:14px;text-align:center;"><button class="btn btn--sm" data-more-orders type="button">Load more orders</button></div>';
+        }
         body.innerHTML = h;
 
         var selAll = body.querySelector('#orSelAll');
@@ -317,6 +320,11 @@
         });
         body.addEventListener('click', function (e) {
             var t;
+            if ((t = e.target.closest('[data-more-orders]'))) {
+                t.disabled = true;
+                window.TrendaryoAdminSync.loadMore('orders').then(function (ok) { if (ok) draw(root, ctx); else t.disabled = false; });
+                return;
+            }
             if ((t = e.target.closest('[data-view]'))) { openOrder(ctx, t.getAttribute('data-view')); return; }
             if ((t = e.target.closest('[data-adv]'))) {
                 var aid = t.getAttribute('data-adv');
@@ -568,10 +576,18 @@
                 '</div>' +
             '</div></div>';
         }
+        if (window.TrendaryoAdminSync && window.TrendaryoAdminSync.hasMore && window.TrendaryoAdminSync.hasMore('users')) {
+            h += '<div style="padding:14px;text-align:center;"><button class="btn btn--sm" data-more-customers type="button">Load more contacts</button></div>';
+        }
         el.innerHTML = h + '</div>';
 
         el.addEventListener('click', function (e) {
             var t;
+            if ((t = e.target.closest('[data-more-customers]'))) {
+                t.disabled = true;
+                window.TrendaryoAdminSync.loadMore('users').then(function (ok) { if (ok) drawC(root, ctx); else t.disabled = false; });
+                return;
+            }
             if ((t = e.target.closest('[data-del]'))) {
                 var del = t.getAttribute('data-del');
                 App.confirm({ title: 'Remove contact?', message: '<p class="t-body">The contact leaves the ledger. Order history and newsletter status are untouched.</p>', okText: 'Remove', danger: true }).then(function (ok) {

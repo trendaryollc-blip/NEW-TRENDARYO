@@ -287,6 +287,9 @@
                 '</div></div>';
         }
         h += '</div>';
+        if (window.TrendaryoAdminSync && window.TrendaryoAdminSync.hasMore && window.TrendaryoAdminSync.hasMore('blog')) {
+            h += '<div style="padding:14px;text-align:center;"><button class="btn btn--sm" data-more-blog type="button">Load more articles</button></div>';
+        }
         el.innerHTML = h;
 
         if (!el.getAttribute('data-bound')) {
@@ -296,6 +299,11 @@
             });
             el.addEventListener('click', function (e) {
                 var t;
+                if ((t = e.target.closest('[data-more-blog]'))) {
+                    t.disabled = true;
+                    window.TrendaryoAdminSync.loadMore('blog').then(function (ok) { if (ok) drawRows(root, ctx); else t.disabled = false; });
+                    return;
+                }
                 if ((t = e.target.closest('[data-edit]'))) { openEditor(ctx, t.getAttribute('data-edit')); return; }
             if ((t = e.target.closest('[data-view]'))) {
                 window.open('blog-post.html?slug=' + encodeURIComponent(t.getAttribute('data-view')), '_blank', 'noopener');
