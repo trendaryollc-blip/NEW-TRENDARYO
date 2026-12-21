@@ -16,16 +16,28 @@ module.exports = async function handler(req, res) {
 
     /* GET - the rule list with recent activity, exactly what the dashboard renders. */
     if (req.method === 'GET') {
-      const [rules, runsSnap, alertsSnap] = await Promise.all([
+      const cutoff = new Date(Date.now() - 86400000).toISOString();
+      const [rules, runsSnap, alertsSnap, daySnap] = await Promise.all([
         listRules(db),
-        db.collection('automation_runs').orderBy('createdAt', 'desc').limit(20).get(),
+        db.collection('automation_runs').orderBy('createdAt', 'desc').limit(50).get(),
         db.collection('automation_alerts').where('resolved', '==', false).limit(50).get(),
+        /* The dashboard's "Actions (24h)" tile used to sum only the latest 20
+           runs, so busy days undercounted. Aggregate the whole window here. */
+        db.collection('automation_runs').where('createdAt', '>=', cutoff).get(),
       ]);
+      let runs24h = 0, acted24h = 0;
+      daySnap.docs.forEach((doc) => {
+        const r = doc.data();
+        if (r.dryRun) return;
+        runs24h++;
+        acted24h += Number(r.acted) || 0;
+      });
       return res.status(200).json({
         data: {
           rules,
           runs: runsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
           alerts: alertsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
+          summary: { runs24h, acted24h },
         },
       });
     }

@@ -21,7 +21,10 @@
         error: '',
         busy: {},
         runningAll: false,
-        loaded: false
+        loaded: false,
+        summary: null,
+        root: null,
+        ctx: null
     };
 
     /* ================= helpers ================= */
@@ -39,6 +42,9 @@
     }
 
     function last24h() {
+        /* The API aggregates the whole window; summing the visible history
+           undercounted busy days because it only holds recent runs. */
+        if (st.summary) return { runs: st.summary.runs24h || 0, acted: st.summary.acted24h || 0 };
         var cut = Date.now() - 86400000;
         var runs = 0, acted = 0;
         for (var i = 0; i < st.runs.length; i++) {
@@ -123,7 +129,7 @@
         for (var i = 0; i < st.runs.length; i++) {
             var r = st.runs[i];
             var err = (r.errors && r.errors.length) ? ' <span class="badge badge--danger">' + r.errors.length + ' err</span>' : '';
-            h += '<tr><td><div class="table__primary">' + app().esc(r.ruleName || r.ruleKey) + '</div></td>' +
+            h += '<tr data-run="' + i + '" style="cursor:pointer;"><td><div class="table__primary">' + app().esc(r.ruleName || r.ruleKey) + '</div></td>' +
                 '<td><span class="badge badge--neutral">' + app().esc(triggerLabel(r.trigger)) + '</span>' + (r.dryRun ? ' <span class="badge badge--info">dry-run</span>' : '') + '</td>' +
                 '<td>' + statusBadge(r.status) + err + '</td>' +
                 '<td class="num">' + (r.matched || 0) + '</td>' +
@@ -143,11 +149,90 @@
             var icon = a.type === 'low-stock' ? A().icon('warehouse', 14) : A().icon('flag', 14);
             h += '<div class="row row--between" style="padding:9px 0;border-bottom:1px solid var(--line-soft);">' +
                 '<div class="row" style="gap:9px;min-width:0;">' + icon +
-                    '<div style="min-width:0;"><div class="fs-sm fw-600 t-truncate">' + app().esc(a.name || a.orderId || a.productId) + '</div>' +
-                    '<div class="fs-xs t-mute">' + app().esc(a.type === 'low-stock' ? ('stock ' + (a.stock != null ? a.stock : '-')) : (a.reason || '')) + ' - raised ' + app().ago(a.lastAlertedAt) + '</div></div></div>' +
-                '<span class="badge badge--warn">' + app().esc(a.type) + '</span></div>';
+                    '<div style="min-width:0;"><div class="fs-sm fw-600 t-truncate">' + app().esc(a.name || a.orderId || a.productId || a.id) + '</div>' +
+                    '<div class="fs-xs t-mute">' + app().esc(a.type === 'low-stock' ? ('stock ' + (a.stock != null ? a.stock : '-')) : (a.reason || '')) + ' - raised ' + app().ago(a.lastAlertedAt) +
+                    (a.acknowledged ? ' - <span class="badge badge--info">acknowledged</span>' : '') + '</div></div></div>' +
+                '<div class="row" style="gap:2px;flex-shrink:0;">' +
+                    '<button class="icon-btn" data-alert-view="' + app().esc(a.id) + '" type="button" title="Details">' + A().icon('eye', 13) + '</button>' +
+                    (!a.acknowledged ? '<button class="icon-btn" data-alert-ack="' + app().esc(a.id) + '" type="button" title="Acknowledge">' + A().icon('check', 13) + '</button>' : '') +
+                    '<button class="icon-btn" data-alert-resolve="' + app().esc(a.id) + '" type="button" title="Resolve">' + A().icon('x', 13) + '</button>' +
+                '</div></div>';
         }
         return h;
+    }
+
+    function openAlert(ctx, a) {
+        var App = ctx.App;
+        function row(label, value) {
+            return '<div class="row row--between" style="padding:6px 0;border-bottom:1px solid var(--line-soft);"><span class="t-label">' + app().esc(label) + '</span><span class="fs-sm" style="text-align:right;">' + value + '</span></div>';
+        }
+        var target = a.productId ? '#/products' : (a.orderId ? '#/orders' : '#/automations');
+        App.drawer.open({
+            title: a.name || a.id,
+            sub: (a.type || 'alert') + ' - raised ' + (a.lastAlertedAt ? App.ago(a.lastAlertedAt) : '-'),
+            body: row('Alert id', '<code class="fs-xs">' + app().esc(a.id) + '</code>') +
+                row('Type', app().esc(a.type || '-')) +
+                row('Rule', app().esc(a.ruleKey || '-')) +
+                (a.productId ? row('Product', app().esc(String(a.productId))) : '') +
+                (a.orderId ? row('Order', app().esc(String(a.orderId))) : '') +
+                (a.stock != null ? row('Stock', app().esc(String(a.stock)) + (a.threshold != null ? ' / threshold ' + app().esc(String(a.threshold)) : '')) : '') +
+                (a.count != null ? row('Times raised', app().esc(String(a.count))) : '') +
+                (a.reason ? row('Reason', app().esc(a.reason)) : '') +
+                row('Acknowledged', a.acknowledged ? (app().esc(a.acknowledgedBy || 'yes') + ' - ' + App.dateTime(a.acknowledgedAt)) : 'no') +
+                row('Resolved', a.resolved ? (app().esc(a.resolvedBy || 'yes') + ' - ' + App.dateTime(a.resolvedAt)) : 'no'),
+            foot: '<a class="btn btn--sm" href="' + target + '">Open the record</a><span class="spacer"></span>' +
+                '<button class="btn btn--sm" type="button" data-alert-open-ack' + (a.acknowledged ? ' disabled' : '') + '>Acknowledge</button>' +
+                '<button class="btn btn--primary btn--sm" type="button" data-alert-open-resolve>Resolve</button>',
+            onMount: function (root2) {
+                var ack = root2.querySelector('[data-alert-open-ack]');
+                if (ack) ack.addEventListener('click', function () { alertAction(ctx, a, 'acknowledge'); });
+                root2.querySelector('[data-alert-open-resolve]').addEventListener('click', function () { alertAction(ctx, a, 'resolve'); });
+            }
+        });
+    }
+
+    function alertAction(ctx, a, action) {
+        window.API.request('/automations/alerts', {
+            method: 'PATCH',
+            body: { id: a.id, action: action }
+        }).then(function () {
+            app().toast('Alert ' + (action === 'acknowledge' ? 'acknowledged' : 'resolved'), 'ok', 'Automations');
+            app().drawer.close();
+            load(st.root, st.ctx);
+        }, function (err) {
+            app().toast((err && err.message) || 'Update failed', 'danger', 'Automations');
+        });
+    }
+
+    function openRun(ctx, r) {
+        var App = ctx.App;
+        var results = r.results || [];
+        var rows = '';
+        for (var i = 0; i < results.length; i++) {
+            var x = results[i] || {};
+            rows += '<tr><td class="fs-sm">' + app().esc(String(x.entity || '-')) + '</td>' +
+                '<td>' + (x.ok === false ? '<span class="badge badge--danger">error</span>' : (x.skipped ? '<span class="badge badge--neutral">skipped</span>' : '<span class="badge badge--ok">acted</span>')) + '</td>' +
+                '<td class="fs-sm t-mute">' + app().esc(x.error || x.message || '') + '</td></tr>';
+        }
+        var errs = '';
+        for (var j = 0; j < (r.errors || []).length; j++) {
+            errs += '<div class="fs-sm text-danger">' + app().esc((r.errors[j] && (r.errors[j].message || r.errors[j])) || '') + '</div>';
+        }
+        App.drawer.open({
+            title: r.ruleName || r.ruleKey,
+            sub: (r.trigger || 'manual') + (r.dryRun ? ' - dry run' : '') + ' - ' + App.dateTime(r.finishedAt),
+            body: '<div class="row row--wrap" style="gap:8px;margin-bottom:12px;">' +
+                '<span class="badge badge--neutral">' + (r.matched || 0) + ' matched</span>' +
+                '<span class="badge badge--ok">' + (r.acted || 0) + ' acted</span>' +
+                '<span class="badge badge--neutral">' + (r.skipped || 0) + ' skipped</span>' +
+                '<span class="badge ' + ((r.errors || []).length ? 'badge--danger' : 'badge--ok') + '">' + ((r.errors || []).length) + ' errors</span>' +
+                (r.durationMs ? '<span class="fs-xs t-mute">' + r.durationMs + 'ms</span>' : '') + '</div>' + errs +
+                (results.length
+                    ? '<div class="table-wrap"><table class="table table--compact"><thead><tr><th>Entity</th><th>Outcome</th><th>Detail</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+                    : '<div class="bl-empty">This run recorded no per-entity results.</div>'),
+            foot: '<span class="spacer"></span><button class="btn" type="button" data-dc>Close</button>',
+            onMount: function (root2) { root2.querySelector('[data-dc]').addEventListener('click', function () { App.drawer.close(); }); }
+        });
     }
 
     /* ================= actions ================= */
@@ -160,6 +245,7 @@
             st.rules = (res.data && res.data.rules) || [];
             st.runs = (res.data && res.data.runs) || [];
             st.alerts = (res.data && res.data.alerts) || [];
+            st.summary = (res.data && res.data.summary) || null;
             st.loading = false;
             st.loaded = true;
             V.automations.openAlerts = openAlerts();
@@ -252,6 +338,8 @@
     /* ================= render ================= */
 
     function draw(root, ctx) {
+        st.root = root;
+        st.ctx = ctx;
         var App = ctx.App;
         var el = root.querySelector('#auBody');
         if (!el) return;
@@ -294,6 +382,35 @@
             '</div>';
 
         wireRules(root, ctx);
+        wireExtras(root, ctx);
+    }
+
+    /* Delegated so it survives every innerHTML redraw: alert actions and the
+       clickable run history rows. */
+    function wireExtras(root, ctx) {
+        var body = root.querySelector('#auBody');
+        if (!body || body.getAttribute('data-extra-bound')) return;
+        body.setAttribute('data-extra-bound', '1');
+        body.addEventListener('click', function (e) {
+            var t;
+            var i;
+            if ((t = e.target.closest('[data-alert-view]'))) {
+                for (i = 0; i < st.alerts.length; i++) if (st.alerts[i].id === t.getAttribute('data-alert-view')) openAlert(ctx, st.alerts[i]);
+                return;
+            }
+            if ((t = e.target.closest('[data-alert-ack]'))) {
+                for (i = 0; i < st.alerts.length; i++) if (st.alerts[i].id === t.getAttribute('data-alert-ack')) alertAction(ctx, st.alerts[i], 'acknowledge');
+                return;
+            }
+            if ((t = e.target.closest('[data-alert-resolve]'))) {
+                for (i = 0; i < st.alerts.length; i++) if (st.alerts[i].id === t.getAttribute('data-alert-resolve')) alertAction(ctx, st.alerts[i], 'resolve');
+                return;
+            }
+            if ((t = e.target.closest('[data-run]'))) {
+                var run = st.runs[Number(t.getAttribute('data-run'))];
+                if (run) openRun(ctx, run);
+            }
+        });
     }
 
     function wireRules(root, ctx) {
@@ -337,6 +454,18 @@
         icon: 'zap',
         sub: 'Rules that run the store for you - cancel, fulfil, flag, notify and monitor',
         openAlerts: 0,
+
+        /* Boot-time sidebar badge (the alert list is not part of the
+           hydrated snapshot). */
+        refreshAlerts: function () {
+            if (!window.API || !window.API.request) return;
+            window.API.request('/automations/log?limit=1').then(function (res) {
+                var alerts = (res && res.data && res.data.alerts) || [];
+                V.automations.openAlerts = alerts.length;
+                try { app().badges(); } catch (e) { /* shell not ready */ }
+            }, function () { /* keep the current badge */ });
+        },
+
         render: function (root, ctx) {
             var App = ctx.App;
 
@@ -349,8 +478,8 @@
             root.querySelector('#auRefresh').addEventListener('click', function () { load(root, ctx); });
             root.querySelector('#auRunAll').addEventListener('click', function () { runAll(root, ctx); });
 
-            if (!st.loaded) load(root, ctx);
-            else draw(root, ctx);
+            /* Always refetch: the view kept showing the first visit's data. */
+            load(root, ctx);
         }
     };
 

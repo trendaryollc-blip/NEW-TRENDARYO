@@ -746,14 +746,18 @@ async function updateRule(db, key, patch) {
 
   if (patch.config !== undefined) {
     const incoming = patch.config && typeof patch.config === 'object' ? patch.config : {};
-    const config = {};
+    const current = await db.collection(RULES).doc(key).get();
+    const existing = current.exists ? (current.data().config || {}) : {};
+    /* set(..., {merge:true}) merges top-level keys only: writing just the
+       incoming map replaced the whole config and silently reset every field
+       the payload did not mention. Merge here, then write the full map. */
+    const config = { ...def.defaults, ...existing };
     for (const field of def.fields) {
       if (incoming[field.key] === undefined) continue;
       config[field.key] = field.type === 'boolean'
         ? !!incoming[field.key]
         : num(incoming[field.key], def.defaults[field.key], field.min, field.max);
     }
-    // merge:true keeps every config key the payload did not mention.
     await db.collection(RULES).doc(key).set({ ...update, config }, { merge: true });
     return { enabled: update.enabled, config };
   }
