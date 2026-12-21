@@ -145,6 +145,12 @@
         for (var i = 0; i < pending.length; i++) {
             try { pending[i](false); } catch (e) { /* already closed */ }
         }
+        /* AI review overlays have no promise to resolve - just drop them so
+           they do not sit on top of the next view. */
+        var leftovers = document.querySelectorAll('.js-ai-review');
+        for (var j = 0; j < leftovers.length; j++) {
+            if (leftovers[j].parentNode) leftovers[j].parentNode.removeChild(leftovers[j]);
+        }
     };
 
     /* ================= drawer (right side panel) =================

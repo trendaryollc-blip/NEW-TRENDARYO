@@ -19,7 +19,8 @@
     function aiReviewModal(opts) {
         var App = app();
         var wrap = document.createElement('div');
-        wrap.className = 'modal is-open';
+        /* js-ai-review: dropped by App.closeModals on navigation. */
+        wrap.className = 'modal is-open js-ai-review';
         wrap.innerHTML = '<div class="modal__dialog modal__dialog--lg">' +
             '<div class="modal__head">' + A().icon('sparkles', 15) + '<div><div class="modal__title">' + U.esc(opts.title) + '</div>' +
             '<div class="modal__sub">' + U.esc(opts.meta || '') + '</div></div>' +

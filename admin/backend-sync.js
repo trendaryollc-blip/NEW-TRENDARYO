@@ -106,7 +106,10 @@
             badge: p.badge || null,
             rating: Number(p.rating) || 0,
             reviews: Number(p.reviewCount) || 0,
-            image: p.image || (p.images && p.images[0]) || 'assets/placeholder.jpg',
+            /* No fake placeholder URL: the card/tile already fall back when
+               there is no image, and saving the editor used to persist the
+               placeholder as if it were a real product photo. */
+            image: p.image || (p.images && p.images[0]) || '',
             images: Array.isArray(p.images) ? p.images : [],
             category: p.category || '',
             brand: p.brand || '',
