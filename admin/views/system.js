@@ -675,6 +675,7 @@
                 '<div class="panel"><div class="panel__head"><div><div class="panel__title">Maintenance bench</div><div class="panel__subtitle">Every destructive action asks twice</div></div></div><div class="panel__body">' +
                     '<div class="stack stack--sm">' +
                         '<button class="btn btn--sm" id="stBackup" type="button">' + A().icon('download', 13) + 'Export everything (JSON backup)</button>' +
+                        '<button class="btn btn--sm" id="stRestoreBtn" type="button">' + A().icon('refresh', 13) + 'Import JSON backup</button><input type="file" id="stRestoreFile" accept="application/json,.json" style="display:none">' +
                         '<button class="btn btn--sm" id="stReseed" type="button">' + A().icon('refresh', 13) + 'Reseed demo orders</button>' +
                         '<button class="btn btn--sm" id="stClearAi" type="button">Clear AI history</button>' +
                         '<button class="btn btn--sm" id="stResetProd" type="button">' + A().icon('refresh', 13) + 'Reset product overrides</button>' +
@@ -766,10 +767,12 @@
             }
 
             /* ---------- F4: server audit trail ---------- */
-            function drawAudit(items) {
+            var auditState = { items: [], cursor: null, more: false };
+            function drawAudit() {
                 var el = root.querySelector('#stAudit');
                 if (!el) return;
-                if (!items || !items.length) { el.innerHTML = '<div class="t-dim" style="padding:12px;">No server audit entries yet - order changes and refunds write here.</div>'; return; }
+                var items = auditState.items;
+                if (!items.length) { el.innerHTML = '<div class="t-dim" style="padding:12px;">No server audit entries yet - order changes and refunds write here.</div>'; return; }
                 var h = '<div class="table-wrap"><table class="table table--compact"><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead><tbody>';
                 for (var i = 0; i < items.length; i++) {
                     var a = items[i];
@@ -778,21 +781,28 @@
                         '<td class="fs-sm fw-600">' + U.esc(a.action) + '</td>' +
                         '<td class="fs-sm t-dim">' + U.esc((a.targetType || '') + (a.targetId ? ':' + a.targetId : '')) + '</td></tr>';
                 }
-                h += '</tbody></table></div>' +
-                    '<div class="fs-xs t-mute" style="margin-top:8px;">Write-only from the API - entries cannot be edited from the admin.</div>';
+                h += '</tbody></table></div>';
+                if (auditState.more) h += '<div class="row" style="margin-top:8px;"><button class="btn btn--sm" id="stAuditMore" type="button">Load older entries</button></div>';
+                h += '<div class="fs-xs t-mute" style="margin-top:8px;">Write-only from the API - entries cannot be edited from the admin.</div>';
                 el.innerHTML = h;
+                var more = el.querySelector('#stAuditMore');
+                if (more) more.addEventListener('click', function () { loadAudit(auditState.cursor); });
             }
-            function loadAudit() {
+            function loadAudit(cursor) {
                 var el = root.querySelector('#stAudit');
-                if (el) el.innerHTML = '<div class="t-dim" style="padding:12px;">Loading audit trail...</div>';
-                window.API.request('/admin/audit?limit=30').then(function (res) {
-                    drawAudit((res && res.data) || []);
+                if (!cursor && el) el.innerHTML = '<div class="t-dim" style="padding:12px;">Loading audit trail...</div>';
+                window.API.request('/admin/audit?limit=30' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')).then(function (res) {
+                    if (!cursor) auditState.items = [];
+                    auditState.items = auditState.items.concat((res && res.data) || []);
+                    auditState.cursor = res && res.pagination ? res.pagination.nextCursor : null;
+                    auditState.more = !!auditState.cursor;
+                    drawAudit();
                 }, function (err) {
                     if (el) el.innerHTML = '<div style="padding:12px;color:var(--danger,#f66);">' + U.esc((err && err.message) || 'Could not load audit log') + '</div>';
                 });
             }
             root.querySelector('#stHealthReload').addEventListener('click', loadHealth);
-            root.querySelector('#stAuditReload').addEventListener('click', loadAudit);
+            root.querySelector('#stAuditReload').addEventListener('click', function () { loadAudit(null); });
             loadHealth();
             loadAudit();
 
@@ -912,7 +922,7 @@
             });
 
             root.querySelector('#stBackup').addEventListener('click', function () {
-                var keys = [S.K.settings, S.K.products, S.K.customers, S.K.content, S.K.ai, S.K.log, S.K.orders, 'trendaryo_newsletter', 'trendaryo_reviews', 'trendaryo_announcement'];
+                var keys = [S.K.settings, S.K.products, S.K.customers, S.K.manualCustomers, S.K.customerTombs, S.K.content, S.K.blog, S.K.ai, S.K.log, S.K.orders, 'trendaryo_newsletter', 'trendaryo_reviews', 'trendaryo_announcement'];
                 var bundle = { exportedAt: S.now(), store: 'trendaryo-admin', data: {} };
                 for (var i = 0; i < keys.length; i++) {
                     try { bundle.data[keys[i]] = JSON.parse(localStorage.getItem(keys[i]) || 'null'); } catch (e) { bundle.data[keys[i]] = null; }
@@ -925,6 +935,42 @@
                 setTimeout(function () { URL.revokeObjectURL(url); }, 500);
                 S.log('data.backup', 'full JSON export');
                 App.toast('Backup downloaded', 'ok', 'Settings');
+            });
+            /* Import the same bundle the export writes - a backup nobody can
+               restore is not a backup. */
+            root.querySelector('#stRestoreBtn').addEventListener('click', function () {
+                root.querySelector('#stRestoreFile').click();
+            });
+            root.querySelector('#stRestoreFile').addEventListener('change', function () {
+                var file = this.files && this.files[0];
+                if (!file) return;
+                var reader = new FileReader();
+                reader.onload = function () {
+                    var bundle;
+                    try { bundle = JSON.parse(String(reader.result)); } catch (e) {
+                        App.toast('That file is not valid JSON', 'danger', 'Restore');
+                        return;
+                    }
+                    if (!bundle || bundle.store !== 'trendaryo-admin' || !bundle.data || typeof bundle.data !== 'object') {
+                        App.toast('That is not a Trendaryo admin backup', 'danger', 'Restore');
+                        return;
+                    }
+                    App.confirm({ title: 'Restore this backup?', message: '<p class="t-body">Every local admin key contained in the file replaces what this browser stores right now. The page reloads afterwards.</p>', okText: 'Restore', danger: true }).then(function (ok) {
+                        if (!ok) return;
+                        var n = 0;
+                        Object.keys(bundle.data).forEach(function (key) {
+                            var value = bundle.data[key];
+                            try {
+                                if (value == null) localStorage.removeItem(key);
+                                else { localStorage.setItem(key, JSON.stringify(value)); n++; }
+                            } catch (e) { /* storage full or blocked */ }
+                        });
+                        S.log('data.restore', n + ' local keys restored');
+                        App.toast(n + ' key(s) restored - reloading', 'ok', 'Restore');
+                        setTimeout(function () { location.reload(); }, 900);
+                    });
+                };
+                reader.readAsText(file);
             });
             root.querySelector('#stReseed').addEventListener('click', function () {
                 App.confirm({ title: 'Reseed demo orders?', message: '<p class="t-body">Clears the order ledger and regenerates the two demo orders. Real orders on this device are lost.</p>', okText: 'Reseed', danger: true }).then(function (ok) {

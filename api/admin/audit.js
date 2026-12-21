@@ -12,12 +12,21 @@ module.exports = async function handler(req, res) {
   try {
     const { db } = initFirebase();
     const { limit, action, actor, cursor } = req.query;
-    let q = db.collection('adminLogs').orderBy('createdAt', 'desc').limit(parseInt(limit || '50', 10));
+    const lim = Math.max(1, Math.min(parseInt(limit || '50', 10) || 50, 200));
+    let q = db.collection('adminLogs').orderBy('createdAt', 'desc');
     if (action) q = q.where('action', '==', action);
     if (actor) q = q.where('actorUid', '==', actor);
-    const snap = await q.get();
+    /* Keyset pagination: the cursor is the last document of the previous
+       page. It used to be parsed and then ignored, so older entries were
+       unreachable from the admin. */
+    if (cursor) {
+      const anchor = await db.collection('adminLogs').doc(String(cursor)).get();
+      if (anchor.exists) q = q.startAfter(anchor);
+    }
+    const snap = await q.limit(lim).get();
     const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    return res.status(200).json({ data: items });
+    const nextCursor = snap.size === lim ? snap.docs[snap.size - 1].id : null;
+    return res.status(200).json({ data: items, pagination: { limit: lim, nextCursor } });
   } catch (e) {
     return res.status(500).json({ error: { message: e.message } });
   }
