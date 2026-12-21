@@ -350,7 +350,8 @@
                 onRedo: function (done) {
                     ctx.AI.run('productPage', { product: p }, { refId: String(p.id), silent: true }).then(function (r2) {
                         var again = splitPage(r2);
-                        if (again.sections.title) done(JSON.stringify(Object.assign({}, again.sections, { faqs: again.faqs }), null, 2));
+                        /* Apply must save the regenerated draft, not the first one. */
+                        if (again.sections.title) { parts = again; done(JSON.stringify(Object.assign({}, again.sections, { faqs: again.faqs }), null, 2)); }
                     });
                 }
             });
@@ -389,7 +390,7 @@
                 },
                 onRedo: function (done) {
                     ctx.AI.run('productSeoFull', { product: p }, { refId: String(p.id), silent: true }).then(function (r2) {
-                        if (r2.data) done(JSON.stringify(r2.data, null, 2));
+                        if (r2.data) { res.data = r2.data; done(JSON.stringify(r2.data, null, 2)); }
                     });
                 }
             });
@@ -441,7 +442,7 @@
                 },
                 onRedo: function (done) {
                     ctx.AI.run('imageSeo', { context: c, images: c.images }, { refId: String(p.id), silent: true }).then(function (r2) {
-                        if (r2.data) done(JSON.stringify(r2.data, null, 2));
+                        if (r2.data) { res.data = r2.data; done(JSON.stringify(r2.data, null, 2)); }
                     });
                 }
             });

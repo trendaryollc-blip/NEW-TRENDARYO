@@ -25,8 +25,15 @@ module.exports = async function handler(req, res) {
       const adminUser = await requireAdmin(req, res);
       if (!adminUser) return;
 
-      const updateData = { ...req.body, updatedAt: new Date().toISOString() };
-      delete updateData.id;
+      /* Whitelist: a bare spread let the dashboard write server-owned fields
+         (rating aggregate, reviewCount, timestamps) straight into the doc. */
+      const EDITABLE = ['name', 'description', 'price', 'originalPrice', 'category', 'brand',
+        'stock', 'image', 'images', 'features', 'sku', 'tags', 'specs', 'variants',
+        'supplierId', 'badge', 'emoji', 'status', 'seo', 'costPrice', 'reorderPoint', 'leadTimeDays'];
+      const updateData = { updatedAt: new Date().toISOString() };
+      for (const key of EDITABLE) {
+        if (Object.prototype.hasOwnProperty.call(req.body, key)) updateData[key] = req.body[key];
+      }
       /* F7: coerce ops fields so garbage never lands in the catalog. */
       Object.assign(updateData, normalizeOpsFields(req.body));
       for (const key of ['costPrice', 'reorderPoint', 'leadTimeDays']) {
@@ -91,7 +98,23 @@ module.exports = async function handler(req, res) {
       if (!adminUser) return;
 
       const beforeDoc = await db.collection('products').doc(id).get();
-      await db.collection('products').doc(id).delete();
+
+      /* Generated content, briefs and blog relations are keyed by the product
+         id. Leaving them behind resurrected the old copy when a new product
+         happened to reuse the id, so they go with the product. */
+      const [briefs, relations] = await Promise.all([
+        db.collection('blog_briefs').where('productId', '==', id).get(),
+        db.collection('product_blog_relations').where('productId', '==', id).get(),
+      ]);
+      const batch = db.batch();
+      ['product_content', 'product_faqs', 'product_images', 'product_seo'].forEach((name) => {
+        batch.delete(db.collection(name).doc(id));
+      });
+      briefs.docs.forEach((doc) => batch.delete(doc.ref));
+      relations.docs.forEach((doc) => batch.delete(doc.ref));
+      batch.delete(db.collection('products').doc(id));
+      await batch.commit();
+
       try {
         const { log } = require('../_lib/audit');
         await log(db, {

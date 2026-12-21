@@ -32,14 +32,17 @@
             '<button class="btn btn--ai" type="button" data-apply>' + A().icon('check', 13) + (opts.applyText || 'Apply') + '</button></div></div>';
         document.body.appendChild(wrap);
         function close() { if (wrap.parentNode) wrap.parentNode.removeChild(wrap); }
+        /* Apply must use the latest output: regenerating used to update only
+           the visible text, so Apply saved the original draft. */
+        var current = opts.text;
         wrap.addEventListener('click', function (e) {
             if (e.target === wrap || e.target.closest('[data-x]')) { close(); return; }
             if (e.target.closest('[data-discard]')) { close(); return; }
-            if (e.target.closest('[data-apply]')) { close(); opts.onApply(); }
+            if (e.target.closest('[data-apply]')) { close(); opts.onApply(current); }
             if (e.target.closest('[data-redo]')) {
                 var out = wrap.querySelector('.ai-out');
                 out.innerHTML = '<span class=\"spinner spinner--ai\"></span> Regenerating...';
-                opts.onRedo(function (newText) { out.textContent = newText; });
+                opts.onRedo(function (newText) { current = newText; out.textContent = newText; });
             }
         });
         function fieldsHtml(f) {
@@ -114,7 +117,8 @@
                 cats[c] = 1;
             }
             var catOpts = '';
-            for (var ck in cats) catOpts += '<option value="' + U.esc(ck) + '">' + U.esc(ck) + '</option>';
+            for (var ck in cats) catOpts += '<option value="' + U.esc(ck) + '"' + (stQ.cat === ck ? ' selected' : '') + '>' + U.esc(ck) + '</option>';
+            function sel(v, cur) { return v === cur ? ' selected' : ''; }
 
             root.innerHTML = U.head('Products', String(all.length) + ' products on the shelf - overrides and additions included',
                 '<button class="btn btn--sm" id="prReorder" type="button">' + A().icon('truck', 13) + 'Reorder report</button>' +
@@ -122,11 +126,11 @@
                 '<button class="btn btn--sm" id="prExport" type="button">' + A().icon('download', 13) + 'Export</button>' +
                 '<button class="btn btn--primary btn--sm" id="prAdd" type="button">' + A().icon('plus', 13) + 'Add product</button>') +
             '<div class="panel"><div class="toolbar">' +
-                '<div class="search">' + A().icon('search', 14) + '<input id="prQ" type="text" placeholder="Search name, description, badge..."></div>' +
+                '<div class="search">' + A().icon('search', 14) + '<input id="prQ" type="text" placeholder="Search name, description, badge..." value="' + U.esc(stQ.q) + '"></div>' +
                 '<select class="filter-select" id="prCat"><option value="">All categories</option>' + catOpts + '</select>' +
-                '<select class="filter-select" id="prBadge"><option value="">All badges</option><option value="hot">hot</option><option value="trending">trending</option><option value="new">new</option><option value="premium">premium</option><option value="none">no badge</option></select>' +
-                '<select class="filter-select" id="prSeo"><option value="">All SEO states</option><option value="full">Full</option><option value="partial">Partial</option><option value="missing">Missing</option></select>' +
-                '<select class="filter-select" id="prSort"><option value="name">Sort: Name</option><option value="price">Sort: Price high-low</option><option value="price-a">Sort: Price low-high</option><option value="rating">Sort: Rating</option><option value="stock">Sort: Stock low-high</option></select>' +
+                '<select class="filter-select" id="prBadge"><option value="">All badges</option><option value="hot"' + sel('hot', stQ.badge) + '>hot</option><option value="trending"' + sel('trending', stQ.badge) + '>trending</option><option value="new"' + sel('new', stQ.badge) + '>new</option><option value="premium"' + sel('premium', stQ.badge) + '>premium</option><option value="none"' + sel('none', stQ.badge) + '>no badge</option></select>' +
+                '<select class="filter-select" id="prSeo"><option value="">All SEO states</option><option value="full"' + sel('full', stQ.seo) + '>Full</option><option value="partial"' + sel('partial', stQ.seo) + '>Partial</option><option value="missing"' + sel('missing', stQ.seo) + '>Missing</option></select>' +
+                '<select class="filter-select" id="prSort"><option value="name"' + sel('name', stQ.sort) + '>Sort: Name</option><option value="price"' + sel('price', stQ.sort) + '>Sort: Price high-low</option><option value="price-a"' + sel('price-a', stQ.sort) + '>Sort: Price low-high</option><option value="rating"' + sel('rating', stQ.sort) + '>Sort: Rating</option><option value="stock"' + sel('stock', stQ.sort) + '>Sort: Stock low-high</option></select>' +
                 '<span class="filter-count" id="prCount"></span></div>' +
                 '<div id="prBulk" class="bulk-bar" style="display:none;"><span class="bulk-bar__count" id="prBulkN"></span><span class="t-dim">selected</span><span class="spacer"></span>' +
                 '<button class="btn btn--ai btn--sm" id="prBulkFill" type="button">' + A().icon('sparkles', 12) + 'AI SEO fill</button>' +
@@ -394,10 +398,14 @@
             if (opts.brief) queue.push('brief');
             if (opts.blog) queue.push('blog');
             var cache = {};
+            var itemOk = true;
 
             (function step() {
                 var job = queue.shift();
-                if (!job) { okN++; return next(); }
+                if (!job) {
+                    if (itemOk) okN++; else failN++;
+                    return next();
+                }
                 if (job === 'content') {
                     ctx.AI.run('productPage', { product: product }, { refId: String(product.id) }).then(function (res) {
                         cache.page = splitFaqs(res.data);
@@ -405,7 +413,13 @@
                             method: 'POST',
                             body: { sections: cache.page.sections, faqs: cache.page.faqs }
                         });
-                    }).then(function () { made.content++; step(); }, function () { step(); });
+                    }).then(function (saved) {
+                        /* apiSave resolves null on failure - counting that as a
+                           success made the pack report drafts that never saved. */
+                        if (saved) made.content++;
+                        else itemOk = false;
+                        step();
+                    }, function () { itemOk = false; step(); });
                     return;
                 }
                 if (job === 'brief') {
@@ -428,10 +442,12 @@
                             }, d)
                         });
                     }).then(function (saved) {
-                        cache.brief = (saved && saved.data) || null;
-                        made.briefs++;
+                        if (saved) {
+                            cache.brief = saved.data || null;
+                            made.briefs++;
+                        } else itemOk = false;
                         step();
-                    }, function () { step(); });
+                    }, function () { itemOk = false; step(); });
                     return;
                 }
                 if (job === 'blog') {
@@ -450,12 +466,18 @@
                         existingArticles: []
                     }, { refId: String(product.id) }).then(function (res) {
                         var a = res.data;
-                        if (!a || !a.seoTitle) return step();
+                        /* Signal "nothing to save" with null instead of calling
+                           step() here: the continuation below also ran, so one
+                           item advanced the queue twice. */
+                        if (!a || !a.seoTitle) return null;
                         return apiSave('/blog', {
                             method: 'POST',
                             body: articleToPost(a, product, opts)
                         });
-                    }).then(function () { made.blogs++; step(); }, function () { step(); });
+                    }).then(function (saved) {
+                        if (saved) made.blogs++; else itemOk = false;
+                        step();
+                    }, function () { itemOk = false; step(); });
                     return;
                 }
                 step();
@@ -666,15 +688,51 @@
         var p = id ? S.product(id) : null;
         var isNew = !p;
         var seo = (p && p.seo) ? p.seo : {};
+        var gallery = (p && Array.isArray(p.images)) ? p.images.slice() : [];
+        var specs = (p && Array.isArray(p.specs)) ? p.specs.map(function (r) {
+            return Array.isArray(r)
+                ? { label: r[0] || '', value: r[1] || '' }
+                : { label: (r && (r.label || r.name)) || '', value: (r && r.value) || '' };
+        }) : [];
+        var variants = (p && Array.isArray(p.variants)) ? p.variants.map(function (v) {
+            return { name: (v && (v.name || v.title)) || '', options: Array.isArray(v && v.options) ? v.options.slice() : [] };
+        }) : [];
+        var catSet = {};
+        var allP = S.products();
+        for (var ci = 0; ci < allP.length; ci++) {
+            var cname = P() && P().categoryOf ? P().categoryOf(allP[ci]) : 'Other';
+            if (cname) catSet[cname] = 1;
+        }
+        var catList = '';
+        for (var ck2 in catSet) catList += '<option value="' + U.esc(ck2) + '"></option>';
         var body = '<div class="editor-layout"><div>' +
             '<div class="field"><label class="field__label">Product name <span class="req">*</span></label><div class="input-ai"><input class="input" id="edName" value="' + U.esc(p ? p.name : '') + '"><button class="ai-btn" type="button" data-gen="productTitle">' + A().icon('sparkles', 12) + 'Titles</button></div></div>' +
             '<div class="field"><label class="field__label">Description</label><div class="input-ai input-ai--stack"><textarea class="textarea textarea--tall" id="edDesc">' + U.esc(p ? p.description : '') + '</textarea><button class="ai-btn" type="button" data-gen="productDesc">' + A().icon('sparkles', 12) + 'Generate</button></div><div class="field__hint">Grounded in the real specs - the AI only writes what the catalogue supports.</div></div>' +
             '<div class="field-row field-row--3"><div class="field"><label class="field__label">Price ($) <span class="req">*</span></label><input class="input input--mono" id="edPrice" type="number" min="0" step="0.01" value="' + (p ? p.price : '') + '"></div>' +
             '<div class="field"><label class="field__label">Was price ($)</label><input class="input input--mono" id="edOld" type="number" min="0" step="0.01" value="' + (p && p.oldPrice ? p.oldPrice : '') + '"><div class="field__hint">Empty = no reduction shown.</div></div>' +
-            '<div class="field"><label class="field__label">Stock (units)</label><input class="input input--mono" id="edStock" type="number" min="0" value="' + (p ? p._stock : 24) + '"></div></div>' +
+            '<div class="field"><label class="field__label">Stock (units)</label><input class="input input--mono" id="edStock" type="number" min="0" value="' + (p ? p._stock : 24) + '"><div class="field__hint">' + (p && p._stockFallback ? 'Estimated - no stock on file. Saving untouched keeps the estimate.' : '') + '</div></div></div>' +
             '<div class="field-row"><div class="field"><label class="field__label">Badge</label><select class="select" id="edBadge"><option value="">no badge</option><option value="hot"' + (p && p.badge === 'hot' ? ' selected' : '') + '>hot</option><option value="trending"' + (p && p.badge === 'trending' ? ' selected' : '') + '>trending</option><option value="new"' + (p && p.badge === 'new' ? ' selected' : '') + '>new</option><option value="premium"' + (p && p.badge === 'premium' ? ' selected' : '') + '>premium</option></select></div>' +
             '<div class="field"><label class="field__label">Emoji</label><input class="input" id="edEmoji" maxlength="4" value="' + U.esc(p ? (p.emoji || '') : '') + '" placeholder="e.g. &#127911;"><div class="field__hint">Used as the artwork when no photo is set.</div></div></div>' +
-            '<div class="field"><label class="field__label">Image URL</label><input class="input input--mono" id="edImage" value="' + U.esc(p ? (p.image || '') : '') + '" placeholder="https://..."></div>' +
+            '<div class="field-row field-row--3">' +
+                '<div class="field"><label class="field__label">Category</label><input class="input" id="edCat" list="edCatList" value="' + U.esc(p ? (p.category || '') : '') + '" placeholder="e.g. Audio"><datalist id="edCatList">' + catList + '</datalist></div>' +
+                '<div class="field"><label class="field__label">SKU</label><input class="input input--mono" id="edSku" value="' + U.esc(p ? (p.sku || '') : '') + '" placeholder="TRD-0001"></div>' +
+                '<div class="field"><label class="field__label">Brand</label><input class="input" id="edBrand" value="' + U.esc(p ? (p.brand || '') : '') + '"></div>' +
+            '</div>' +
+            '<div class="field-row">' +
+                '<div class="field"><label class="field__label">Supplier ID</label><input class="input input--mono" id="edSupplier" value="' + U.esc(p && p.supplierId ? String(p.supplierId) : '') + '" placeholder="supplier doc id"><div class="field__hint">Links the item to its supplier and SLA clock.</div></div>' +
+                '<div class="field"><label class="field__label">Tags</label><input class="input" id="edTags" value="' + U.esc(p && Array.isArray(p.tags) ? p.tags.join(', ') : '') + '" placeholder="wireless, audio, gift"><div class="field__hint">Comma separated - feeds search and AI context.</div></div>' +
+            '</div>' +
+            '<div class="field"><label class="field__label">Cover image</label>' +
+                '<div class="row" style="gap:8px;"><input class="input input--mono" id="edImage" value="' + U.esc(p ? (p.image || '') : '') + '" placeholder="https://..."><button class="btn btn--sm" type="button" data-upload="cover">' + A().icon('upload', 13) + 'Upload</button></div>' +
+                '<input type="file" id="edImageFile" accept="image/*" hidden></div>' +
+            '<div class="field"><label class="field__label">Gallery</label><div id="edGallery"></div>' +
+                '<div class="row" style="gap:8px;margin-top:6px;"><input class="input input--mono" id="edGalleryUrl" placeholder="https://..."><button class="btn btn--sm" type="button" id="edGalleryAdd">' + A().icon('plus', 13) + 'Add</button><button class="btn btn--sm" type="button" data-upload="gallery">' + A().icon('upload', 13) + 'Upload</button></div>' +
+                '<input type="file" id="edGalleryFile" accept="image/*" hidden>' +
+                '<div class="field__hint">Order is kept - the first gallery image backs the cover when none is set.</div></div>' +
+            '<hr class="divider"><div class="row row--between" style="margin-bottom:8px;"><span class="t-label">Specifications</span><button class="btn btn--sm" type="button" data-add-spec>' + A().icon('plus', 13) + 'Add row</button></div>' +
+            '<div id="edSpecs"></div>' +
+            '<div class="row row--between" style="margin:12px 0 8px;"><span class="t-label">Variants</span><button class="btn btn--sm" type="button" data-add-variant>' + A().icon('plus', 13) + 'Add variant</button></div>' +
+            '<div id="edVariants"></div>' +
             '<hr class="divider"><div class="row row--between" style="margin-bottom:8px;"><span class="t-label">Operations</span><span class="fs-xs t-mute">Cost powers margin; reorder point drives low-stock alerts and the reorder report.</span></div>' +
             '<div class="field-row field-row--3"><div class="field"><label class="field__label">Cost price ($)</label><input class="input input--mono" id="edCost" type="number" min="0" step="0.01" value="' + (p && p.costPrice != null ? p.costPrice : '') + '"><div class="field__hint" id="edMargin">Margin unknown without cost.</div></div>' +
             '<div class="field"><label class="field__label">Reorder point</label><input class="input input--mono" id="edReorder" type="number" min="0" value="' + (p && p.reorderPoint != null ? p.reorderPoint : '') + '"><div class="field__hint">0/empty = store low-stock setting.</div></div>' +
@@ -701,7 +759,8 @@
                         var v = q(sel).value;
                         return v === '' ? null : (parseFloat(v) >= 0 ? parseFloat(v) : null);
                     }
-                    return {
+                    var stockVal = parseInt(q('#edStock').value, 10) || 0;
+                    var out = {
                         id: p ? p.id : null,
                         name: q('#edName').value.trim(),
                         description: q('#edDesc').value.trim(),
@@ -710,32 +769,51 @@
                         emoji: q('#edEmoji').value.trim(),
                         badge: q('#edBadge').value,
                         image: q('#edImage').value.trim(),
-                        stock: parseInt(q('#edStock').value, 10) || 0,
+                        images: gallery.slice(),
+                        category: q('#edCat').value.trim(),
+                        brand: q('#edBrand').value.trim(),
+                        sku: q('#edSku').value.trim(),
+                        supplierId: q('#edSupplier').value.trim() || null,
+                        tags: q('#edTags').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),
+                        specs: specs.filter(function (r) { return String(r.label || '').trim(); })
+                            .map(function (r) { return { label: String(r.label).trim(), value: String(r.value || '').trim() }; }),
+                        variants: variants.filter(function (v) { return String(v.name || '').trim(); })
+                            .map(function (v) { return { name: String(v.name).trim(), options: (v.options || []).filter(Boolean) }; }),
                         hidden: q('#edHidden').checked,
-                        rating: p ? p.rating : 4.5,
-                        reviews: p ? p.reviews : 0,
                         costPrice: numOrNull('#edCost'),
                         reorderPoint: numOrNull('#edReorder'),
                         leadTimeDays: numOrNull('#edLead'),
-                        seo: { metaTitle: q('#edMt').value.trim(), metaDescription: q('#edMd').value.trim(), keywords: q('#edKw').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean) }
+                        seo: Object.assign({}, seo, {
+                            metaTitle: q('#edMt').value.trim(),
+                            metaDescription: q('#edMd').value.trim(),
+                            keywords: q('#edKw').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+                        })
                     };
+                    /* The cosmetic stock estimate is not a real count - only
+                       persist it when the admin actually edited it. */
+                    if (isNew || !p._stockFallback || stockVal !== p._stock) out.stock = stockVal;
+                    return out;
                 }
                 function preview() {
                     var c = collect();
                     var P2 = P();
+                    var rating = p ? p.rating : 4.5;
                     var margin = (c.costPrice != null && c.price > 0) ? Math.round(((c.price - c.costPrice) / c.price) * 1000) / 10 : null;
                     var marginHint = q('#edMargin');
                     if (marginHint) marginHint.textContent = margin != null ? 'Margin ' + margin + '% at this price.' : 'Margin unknown without cost.';
-                    var art = c.image ? '<img class="table__thumb" style="width:120px;height:120px;border-radius:6px;object-fit:cover;" src="' + U.esc(c.image) + '" alt="">' : (P2 ? P2.tile({ id: c.id || 1, emoji: c.emoji || '\uD83D\uDCE6' }).replace('<svg', '<svg style="width:120px;height:120px;border-radius:6px;"') : '');
+                    var artUrl = c.image || ((c.images || [])[0] || '');
+                    var art = artUrl
+                        ? '<img class="table__thumb" style="width:120px;height:120px;border-radius:6px;object-fit:cover;" src="' + U.esc(artUrl) + '" alt="">'
+                        : (P2 ? P2.tile({ id: c.id || 1, emoji: c.emoji || '\uD83D\uDCE6' }).replace('<svg', '<svg style="width:120px;height:120px;border-radius:6px;"') : '');
                     q('#edPrev').innerHTML = '<div style="text-align:center;">' + art + '</div>' +
                         '<div class="fw-700 mt-3" style="text-align:center;">' + U.esc(c.name || 'Untitled product') + '</div>' +
-                        '<div style="text-align:center;margin-top:4px;">' + (P2 ? P2.stars(c.rating) : '') + ' <span class="fs-xs t-dim">' + c.rating + '</span></div>' +
+                        '<div style="text-align:center;margin-top:4px;">' + (P2 ? P2.stars(rating) : '') + ' <span class="fs-xs t-dim">' + rating + '</span></div>' +
                         '<div style="text-align:center;margin-top:6px;"><span class="fw-700" style="font-size:18px;">' + U.money(c.price) + '</span>' + (c.oldPrice ? ' <span class="fs-xs t-mute" style="text-decoration:line-through;">' + U.money(c.oldPrice) + '</span>' : '') + '</div>' +
                         (margin != null ? '<div class="fs-xs ' + (margin < 20 ? 'text-danger' : 'text-ok') + '" style="text-align:center;margin-top:2px;">margin ' + margin + '%</div>' : '') +
                         (c.badge ? '<div style="text-align:center;margin-top:8px;"><span class="badge badge--accent">' + U.esc(c.badge) + '</span></div>' : '') +
                         (c.hidden ? '<div style="text-align:center;margin-top:8px;"><span class="badge badge--neutral">Hidden</span></div>' : '');
                 }
-                var fields = ['#edName', '#edDesc', '#edPrice', '#edOld', '#edEmoji', '#edBadge', '#edImage', '#edHidden', '#edCost', '#edReorder', '#edLead'];
+                var fields = ['#edName', '#edDesc', '#edPrice', '#edOld', '#edEmoji', '#edBadge', '#edImage', '#edHidden', '#edCost', '#edReorder', '#edLead', '#edCat', '#edBrand', '#edSku', '#edSupplier', '#edTags'];
                 for (var fi = 0; fi < fields.length; fi++) {
                     (function (sel) {
                         var el2 = q(sel);
@@ -743,17 +821,140 @@
                         if (el2) el2.addEventListener('change', preview);
                     })(fields[fi]);
                 }
+
+                function drawGallery() {
+                    var el = q('#edGallery');
+                    if (!el) return;
+                    if (!gallery.length) { el.innerHTML = '<div class="bl-empty">No gallery images yet.</div>'; return; }
+                    var h = '';
+                    for (var i = 0; i < gallery.length; i++) {
+                        h += '<div class="row" style="gap:8px;align-items:center;padding:4px 0;">' +
+                            '<img class="table__thumb" style="width:34px;height:34px;object-fit:cover;" src="' + U.esc(gallery[i]) + '" alt="">' +
+                            '<div class="fs-xs t-mute t-truncate" style="flex:1;min-width:0;">' + U.esc(gallery[i]) + '</div>' +
+                            '<button class="icon-btn" type="button" data-media-up="' + i + '"' + (i === 0 ? ' disabled' : '') + ' title="Move up">' + A().icon('arrowUp', 13) + '</button>' +
+                            '<button class="icon-btn" type="button" data-media-down="' + i + '"' + (i === gallery.length - 1 ? ' disabled' : '') + ' title="Move down">' + A().icon('arrowDown', 13) + '</button>' +
+                            '<button class="icon-btn" type="button" data-media-del="' + i + '" title="Remove">' + A().icon('trash', 13) + '</button></div>';
+                    }
+                    el.innerHTML = h;
+                }
+
+                function drawSpecs() {
+                    var el = q('#edSpecs');
+                    if (!el) return;
+                    var h = '';
+                    for (var i = 0; i < specs.length; i++) {
+                        h += '<div class="row" style="gap:8px;margin-bottom:6px;">' +
+                            '<input class="input" data-spec-label="' + i + '" value="' + U.esc(specs[i].label) + '" placeholder="Label">' +
+                            '<input class="input" data-spec-value="' + i + '" value="' + U.esc(specs[i].value) + '" placeholder="Value">' +
+                            '<button class="icon-btn" type="button" data-spec-del="' + i + '" title="Remove">' + A().icon('trash', 13) + '</button></div>';
+                    }
+                    h += specs.length ? '' : '<div class="bl-empty">No specs - AI sections will avoid inventing numbers.</div>';
+                    el.innerHTML = h;
+                }
+
+                function drawVariants() {
+                    var el = q('#edVariants');
+                    if (!el) return;
+                    var h = '';
+                    for (var i = 0; i < variants.length; i++) {
+                        h += '<div class="row" style="gap:8px;margin-bottom:6px;">' +
+                            '<input class="input" data-var-name="' + i + '" value="' + U.esc(variants[i].name) + '" placeholder="Variant (e.g. Color)">' +
+                            '<input class="input" data-var-options="' + i + '" value="' + U.esc((variants[i].options || []).join(', ')) + '" placeholder="Options, comma separated">' +
+                            '<button class="icon-btn" type="button" data-var-del="' + i + '" title="Remove">' + A().icon('trash', 13) + '</button></div>';
+                    }
+                    h += variants.length ? '' : '<div class="bl-empty">No variants.</div>';
+                    el.innerHTML = h;
+                }
+
+                drawGallery();
+                drawSpecs();
+                drawVariants();
+
+                function uploadFile(file, done) {
+                    if (!file) return;
+                    if (!window.API || typeof window.API.uploadFile !== 'function') { App.toast('Uploads are not available here', 'warn', 'Media'); return; }
+                    if (file.size > 8 * 1024 * 1024) { App.toast('Image is larger than 8 MB', 'warn', 'Media'); return; }
+                    var reader = new FileReader();
+                    reader.onload = function () {
+                        App.toast('Uploading ' + file.name + '...', 'info', 'Media');
+                        window.API.uploadFile(String(reader.result), 'products', 'image').then(function (res) {
+                            var url = res && res.data ? res.data.url : '';
+                            if (!url) throw new Error('No URL returned');
+                            done(url);
+                            App.toast('Uploaded to Cloudinary', 'ok', 'Media');
+                        }, function (err) {
+                            App.toast((err && err.message) || 'Upload failed', 'danger', 'Media');
+                        });
+                    };
+                    reader.readAsDataURL(file);
+                }
+
+                q('#edImageFile').addEventListener('change', function () {
+                    var self = this;
+                    uploadFile(this.files && this.files[0], function (url) { q('#edImage').value = url; preview(); self.value = ''; });
+                });
+                q('#edGalleryFile').addEventListener('change', function () {
+                    var self = this;
+                    uploadFile(this.files && this.files[0], function (url) { gallery.push(url); drawGallery(); preview(); self.value = ''; });
+                });
+
+                root.addEventListener('click', function (e) {
+                    var t;
+                    if ((t = e.target.closest('[data-upload]'))) {
+                        q(t.getAttribute('data-upload') === 'cover' ? '#edImageFile' : '#edGalleryFile').click();
+                        return;
+                    }
+                    if ((t = e.target.closest('#edGalleryAdd'))) {
+                        var url = q('#edGalleryUrl').value.trim();
+                        if (!url) { q('#edGalleryUrl').focus(); return; }
+                        gallery.push(url); q('#edGalleryUrl').value = ''; drawGallery(); preview();
+                        return;
+                    }
+                    if ((t = e.target.closest('[data-media-up]'))) {
+                        var i = Number(t.getAttribute('data-media-up'));
+                        if (i > 0) { var a1 = gallery[i - 1]; gallery[i - 1] = gallery[i]; gallery[i] = a1; drawGallery(); preview(); }
+                        return;
+                    }
+                    if ((t = e.target.closest('[data-media-down]'))) {
+                        var j = Number(t.getAttribute('data-media-down'));
+                        if (j < gallery.length - 1) { var a2 = gallery[j + 1]; gallery[j + 1] = gallery[j]; gallery[j] = a2; drawGallery(); preview(); }
+                        return;
+                    }
+                    if ((t = e.target.closest('[data-media-del]'))) { gallery.splice(Number(t.getAttribute('data-media-del')), 1); drawGallery(); preview(); return; }
+                    if ((t = e.target.closest('[data-add-spec]'))) { specs.push({ label: '', value: '' }); drawSpecs(); return; }
+                    if ((t = e.target.closest('[data-spec-del]'))) { specs.splice(Number(t.getAttribute('data-spec-del')), 1); drawSpecs(); return; }
+                    if ((t = e.target.closest('[data-add-variant]'))) { variants.push({ name: '', options: [] }); drawVariants(); return; }
+                    if ((t = e.target.closest('[data-var-del]'))) { variants.splice(Number(t.getAttribute('data-var-del')), 1); drawVariants(); }
+                });
+
+                root.addEventListener('input', function (e) {
+                    var t = e.target;
+                    if (!t.hasAttribute) return;
+                    if (t.hasAttribute('data-spec-label')) specs[Number(t.getAttribute('data-spec-label'))].label = t.value;
+                    else if (t.hasAttribute('data-spec-value')) specs[Number(t.getAttribute('data-spec-value'))].value = t.value;
+                    else if (t.hasAttribute('data-var-name')) variants[Number(t.getAttribute('data-var-name'))].name = t.value;
+                    else if (t.hasAttribute('data-var-options')) variants[Number(t.getAttribute('data-var-options'))].options = t.value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+                });
+
                 preview();
                 root.querySelector('[data-dc]').addEventListener('click', function () { App.drawer.close(); });
                 root.querySelector('[data-save]').addEventListener('click', function () {
                     var c = collect();
                     if (!c.name) { App.toast('Give the product a name first', 'warn', 'Catalog'); q('#edName').focus(); return; }
                     if (!(c.price > 0)) { App.toast('Price must be above zero', 'warn', 'Catalog'); q('#edPrice').focus(); return; }
-                    if (isNew) { S.addProduct(c); App.toast(c.name + ' added to the live shelf', 'ok', 'Catalog'); autoDraft(ctx, c); }
-                    else { S.saveProduct(p.id, c); App.toast(c.name + ' updated - the shelf reflects it now', 'ok', 'Catalog'); }
+                    if (isNew) {
+                        var added = S.addProduct(c);
+                        App.toast(c.name + ' added to the live shelf', 'ok', 'Catalog');
+                        autoDraft(ctx, added || c);
+                    } else {
+                        S.saveProduct(p.id, c);
+                        App.toast(c.name + ' updated - the shelf reflects it now', 'ok', 'Catalog');
+                    }
                     App.badges();
                     App.drawer.close();
-                    if (app().current === 'products') App.route();
+                    /* Product Details reads the same row - refresh it too or it
+                       kept showing the values from before the edit. */
+                    if (app().current === 'products' || app().current === 'product-detail') App.route();
                 });
                 var gens = root.querySelectorAll('[data-gen]');
                 for (var gi = 0; gi < gens.length; gi++) {
@@ -779,8 +980,8 @@
                                 meta: res.provider + ' - ' + res.ms + 'ms',
                                 text: res.text,
                                 applyText: task === 'productDesc' ? 'Use description' : 'Keep for reference',
-                                onApply: function () {
-                                    if (task === 'productDesc') { q('#edDesc').value = res.text.trim(); preview(); App.toast('Description drafted - review and save', 'ai', 'AI Studio'); }
+                                onApply: function (current) {
+                                    if (task === 'productDesc') { q('#edDesc').value = String(current || '').trim(); preview(); App.toast('Description drafted - review and save', 'ai', 'AI Studio'); }
                                 },
                                 onRedo: function (done) {
                                     ctx.AI.run(task, { product: snap }, { silent: true }).then(function (r2) { done(r2.text); });
@@ -852,7 +1053,7 @@
        REVIEWS
        ================================================================ */
 
-    function rName(r) { return r.name || r.author || 'Guest'; }
+    function rName(r) { return r.name || r.userName || r.author || 'Guest'; }
     function rText(r) { return r.comment || r.text || r.body || ''; }
     function rDate(r) { return r.timestamp || r.date || r.createdAt || null; }
 

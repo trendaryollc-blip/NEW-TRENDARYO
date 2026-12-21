@@ -20,6 +20,8 @@
     var App = window.TrendaryoAdminApp;
 
     function api() { return window.API; }
+    function VInbox() { return window.TrendaryoAdminViews && window.TrendaryoAdminViews.inbox; }
+    function VAuto() { return window.TrendaryoAdminViews && window.TrendaryoAdminViews.automations; }
     function lsGet(key, fallback) {
         try { var v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; }
         catch (e) { return fallback; }
@@ -211,6 +213,9 @@
         return {
             id: r.id,
             productId: r.productId,
+            /* The moderation UI reads `name`; keeping only userName made every
+               reviewer render as "Guest". */
+            name: r.userName || r.name || 'Customer',
             userName: r.userName || 'Customer',
             userId: r.userId || '',
             rating: r.rating || 0,
@@ -344,6 +349,8 @@
             var out = {}, k;
             for (k in patch) {
                 if (patch[k] === undefined) continue;
+                /* Server-owned aggregates are never written from the editor. */
+                if (k === 'rating' || k === 'reviews' || k === 'reviewCount') continue;
                 /* null clears an ops field; every other null stays local-only. */
                 if (patch[k] === null && !OPS[k]) continue;
                 switch (k) {
@@ -380,9 +387,15 @@
                     brand: p.brand || '',
                     stock: Number(p.stock) != null ? Number(p.stock) : 0,
                     image: p.image || '',
+                    images: p.images || [],
                     emoji: p.emoji || '📦',
                     badge: p.badge || null,
                     sku: p.sku || '',
+                    tags: p.tags || [],
+                    specs: p.specs || [],
+                    variants: p.variants || [],
+                    supplierId: p.supplierId || null,
+                    seo: p.seo || null,
                     features: p.features || [],
                     status: p.hidden ? 'draft' : 'active',
                     costPrice: p.costPrice != null ? Number(p.costPrice) : undefined,
@@ -591,6 +604,11 @@
                     // guard must pass now - we are verified.
                     App.guard = function () { return true; };
                     App.buildShell();
+                    /* Boot-time badges: the inbox unread count and open
+                       automations alerts are not part of the hydrated tables,
+                       so they stayed 0 until their view was opened. */
+                    try { if (VInbox() && VInbox().refreshBadge) VInbox().refreshBadge(); } catch (e) { /* badge stays empty */ }
+                    try { if (VAuto() && VAuto().refreshAlerts) VAuto().refreshAlerts(); } catch (e) { /* badge stays empty */ }
                     window.addEventListener('hashchange', App.route);
                     document.addEventListener('keydown', function (e) {
                         if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {

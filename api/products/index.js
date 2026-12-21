@@ -85,7 +85,8 @@ module.exports = async function handler(req, res) {
       const adminUser = await requireAdmin(req, res);
       if (!adminUser) return;
 
-      const { name, description, price, originalPrice, category, brand, stock, images, image, features, sku, status: prodStatus, clientId } = req.body;
+      const { name, description, price, originalPrice, category, brand, stock, images, image, features,
+        sku, tags, specs, variants, supplierId, badge, emoji, seo, status: prodStatus, clientId } = req.body;
 
       if (!name || price === undefined) {
         return res.status(400).json({ error: { message: 'Name and price are required' } });
@@ -115,9 +116,18 @@ module.exports = async function handler(req, res) {
         brand: brand || '',
         stock: parseInt(stock) || 0,
         image: image || '',
-        images: images || [],
-        features: features || [],
+        images: Array.isArray(images) ? images.filter(Boolean).slice(0, 20) : [],
+        features: Array.isArray(features) ? features.filter(Boolean).slice(0, 40) : [],
         sku: sku || '',
+        tags: Array.isArray(tags) ? tags.filter(Boolean).slice(0, 30) : [],
+        specs: Array.isArray(specs) ? specs.slice(0, 60) : [],
+        variants: Array.isArray(variants) ? variants.slice(0, 40) : [],
+        supplierId: supplierId || null,
+        badge: badge || null,
+        emoji: emoji || '',
+        seo: seo && typeof seo === 'object' ? seo : null,
+        /* Rating aggregates are server-owned: they are derived from real
+           reviews and never accepted from a client payload. */
         rating: 0,
         reviewCount: 0,
         status: prodStatus || 'active',

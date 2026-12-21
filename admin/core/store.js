@@ -127,6 +127,9 @@ var K = {
         for (k in p) out[k] = p[k];
         if (ov) for (k in ov) out[k] = ov[k];
         out._stock = (ov && ov.stock != null) ? ov.stock : (p.stock != null ? p.stock : ((idHash(p.id) % 5 === 0) ? 3 : 24));
+        /* True when _stock is the cosmetic estimate, not a real count. The
+           editor must not persist the estimate as stock on an unrelated save. */
+        out._stockFallback = !(ov && ov.stock != null) && p.stock == null;
         out._overridden = !!ov;
         out._added = false;
         return out;
@@ -148,6 +151,11 @@ var K = {
             var src = o.added[i], k;
             for (k in src) a[k] = src[k];
             a._stock = (a.stock != null) ? a.stock : 24;
+            a._stockFallback = a.stock == null;
+            /* Display defaults only - never persisted as if they were real
+               aggregates (the server owns rating/reviewCount). */
+            if (a.rating == null) a.rating = 0;
+            if (a.reviews == null) a.reviews = 0;
             a._overridden = false;
             a._added = true;
             list.push(a);
@@ -164,7 +172,9 @@ S.product = function (id) {
 
     /* ---- product mutations ---- */
 
-    var EDITABLE = ['name', 'description', 'price', 'oldPrice', 'badge', 'emoji', 'image', 'stock', 'hidden', 'seo',
+    var EDITABLE = ['name', 'description', 'price', 'oldPrice', 'badge', 'emoji', 'image', 'images',
+        'stock', 'hidden', 'seo', 'category', 'brand', 'sku', 'tags', 'specs', 'variants',
+        'supplierId', 'features',
         /* Ops fields the editor submits - dropping them locally made the next
            save send the stale value back over the server's. */
         'costPrice', 'reorderPoint', 'leadTimeDays'];
@@ -199,8 +209,6 @@ S.saveProduct = function (id, patch) {
         var base = P() ? P().all() : [];
         for (i = 0; i < base.length; i++) if (base[i].id > maxId) maxId = base[i].id;
         p.id = maxId + 1;
-        p.rating = p.rating || 4.5;
-        p.reviews = p.reviews || 0;
         p.createdAt = now();
         o.added.push(p);
         saveOverrides(o);
