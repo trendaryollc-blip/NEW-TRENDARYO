@@ -671,6 +671,17 @@
             const ann = e && e.detail && e.detail.announcement;
             if (ann) applyCustom(ann);
         });
+        /* The storefront homepage does not load config.js, so fetch the
+           public config directly when nothing has delivered it yet. */
+        if (!(window.TrendaryoConfig && window.TrendaryoConfig.announcement) && window.fetch) {
+            fetch('/api/config/public')
+                .then((r) => (r.ok ? r.json() : null))
+                .then((body) => {
+                    const ann = body && body.data && body.data.announcement;
+                    if (ann) applyCustom(ann);
+                })
+                .catch(() => { /* keep the rotation */ });
+        }
 
         const messages = [
             'FREE TRACKED SHIPPING ON EVERY ORDER',
