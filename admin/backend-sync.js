@@ -265,6 +265,7 @@
         jobs.reviews = api().request('/reviews');
         /* Drafts and published posts both live in the studio queue. */
         jobs.blog = getJSON('/blog?status=all&page=1&limit=' + PAGE_SIZE);
+        jobs.suppliers = getJSON('/admin/suppliers');
 
         return Promise.all([
             jobs.products.catch(failed),
@@ -273,7 +274,8 @@
             jobs.settings.catch(failed),
             jobs.newsletter.catch(failed),
             jobs.reviews.catch(failed),
-            jobs.blog.catch(failed)
+            jobs.blog.catch(failed),
+            jobs.suppliers.catch(failed)
         ]).then(function (results) {
             /* A failed request must never be written as empty data: that
                wiped the product override layer, customers, orders and blog
@@ -318,6 +320,8 @@
                 lsSet('trendaryo_admin_blog', rBlog.data || []);
                 notePaging('blog', rBlog);
             }
+            var rSuppliers = take(results[7], 'suppliers');
+            if (rSuppliers) lsSet('trendaryo_admin_suppliers', rSuppliers.data || []);
             savePaging();
 
             var settingsRes = take(results[3], 'settings');

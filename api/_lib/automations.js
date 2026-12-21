@@ -135,7 +135,7 @@ const DEFINITIONS = {
     name: 'Supplier auto-fulfillment',
     group: 'Orders',
     icon: 'truck',
-    about: 'Paid CJ-stocked orders are forwarded to your supplier the moment they are created (when CJ auto-fulfil is switched on in Suppliers). This rule is the sweep: anything that slipped through - a failed webhook, an order placed while CJ was down, a manual import - gets retried here on a short delay so a bad payment still has time to fail before goods ship. Nothing is ever sent twice.',
+    about: 'Paid orders are routed to the supplier that owns each line and forwarded there. This rule is the sweep: anything that slipped through - a failed webhook, an order placed while a supplier was down, a manual import - gets routed here on a short delay so a bad payment still has time to fail before goods ship. Nothing is ever sent twice.',
     defaults: { delayMinutes: 15, maxPerRun: 25 },
     fields: [
       { key: 'delayMinutes', label: 'Wait after payment (min)', type: 'number', min: 0, max: 1440, step: 5, help: 'Grace period before an order is sent to the supplier.' },
@@ -151,6 +151,7 @@ const DEFINITIONS = {
       return snap.docs
         .map((doc) => ({ id: doc.id, ...doc.data() }))
         .filter((o) => !o.cjOrderId)
+        .filter((o) => !o.supplierRoutingAt)
         .filter((o) => o.autoFulfillSkipped !== true)
         .filter((o) => ['confirmed', 'processing'].includes(o.status))
         .filter((o) => o.autoFulfillOptOut !== true)
@@ -164,11 +165,16 @@ const DEFINITIONS = {
         if (out.cjOrderId) return { ok: true, skipped: true, message: 'Already submitted (CJ ' + out.cjOrderId + ')' };
         return { ok: true, skipped: true, message: out.reason || 'Skipped' };
       }
-      return { ok: true, message: 'Submitted to supplier (CJ ' + (out && out.cjOrderId) + ')' };
+      return {
+        ok: true,
+        message: 'Routed to ' + ((out && out.supplierIds) || []).length + ' supplier(s) - ' +
+          ((out && out.submitted) || 0) + ' submitted, ' + ((out && out.pending) || 0) + ' pending' +
+          ((out && out.unrouted) ? ', ' + out.unrouted + ' unrouted' : ''),
+      };
     },
-    /* Orders with no CJ variant ids will never fulfil from a supplier - stop retrying them. */
+    /* Orders that can never fulfil (no supplier, no variant ids) stop retrying. */
     async onError(db, order, cfg, err) {
-      if (!/No CJ variant IDs/.test(err.message)) return;
+      if (!/No (CJ |supplier )?(variant ids|supplier matched)/i.test(err.message)) return;
       await db.collection('orders').doc(order.id).set({
         autoFulfillSkipped: true,
         autoFulfillSkipReason: 'no supplier variant ids on line items',

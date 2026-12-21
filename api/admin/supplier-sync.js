@@ -5,21 +5,27 @@ const { applyRateLimit } = require('../_lib/security');
 const { canTransition } = require('../_lib/order-state');
 const { beat } = require('../_lib/health');
 const { FieldValue } = require('firebase-admin/firestore');
+const supplierOrders = require('../_lib/supplier-orders');
 const cj = require('../_lib/cj');
 
+/* Pull tracking for supplier orders, plus any single-account CJ order that
+   predates the supplier_orders records. CJ allows 1 request/second. */
 async function syncTracking(db) {
+  const modern = await supplierOrders.syncSupplierOrders(db);
+
   const snap = await db.collection('orders').where('fulfillment', '==', 'cj').get();
-  let updated = 0;
-  let checked = 0;
-  const results = [];
-  const docs = snap.docs;
-  for (let index = 0; index < docs.length; index++) {
-    const doc = docs[index];
+  let updated = modern.updated;
+  let checked = modern.checked;
+  const results = modern.results.slice();
+  let lastCall = 0;
+
+  for (const doc of snap.docs) {
     const o = { id: doc.id, ...doc.data() };
-    if (!o.cjOrderId || o.status === 'delivered' || o.status === 'cancelled') continue;
-    /* CJ allows 1 request per second - without a gap every order after the
-       first failed with "Too Many Requests" and never got its tracking. */
-    if (checked) await new Promise((resolve) => setTimeout(resolve, 1100));
+    if (!o.cjOrderId || o.supplierOrderIds) continue; // handled above
+    if (o.status === 'delivered' || o.status === 'cancelled') continue;
+    const wait = 1100 - (Date.now() - lastCall);
+    if (lastCall && wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    lastCall = Date.now();
     checked++;
     try {
       const detail = await cj.getOrderDetail(db, o.cjOrderId);
@@ -42,15 +48,14 @@ async function syncTracking(db) {
           patch.supplierShippedAt = new Date().toISOString();
         }
       }
-      await db.collection('orders').doc(o.id).set(patch, { merge: true });
-      /* Only count real changes - "Updated N" used to include orders that
-         had no tracking yet. */
+      await doc.ref.set(patch, { merge: true });
       if (changed) updated++;
       results.push({ orderId: o.id, trackNumber: trackNumber || null, status: patch.fulfillmentStatus, changed });
     } catch (e) {
       results.push({ orderId: o.id, error: e.message });
     }
   }
+
   return { updated, checked, results };
 }
 

@@ -454,16 +454,19 @@ module.exports = async function handler(req, res) {
         } catch (mailError) {
           console.error('[orders] Confirmation email failed:', mailError.message);
         }
-        // Best-effort auto-forward to CJ Dropshipping when enabled.
+        // Best-effort supplier routing: every line goes to the supplier that
+        // owns it. CJ groups are submitted now only when the order is paid -
+        // unpaid/COD orders are recorded and the automation sweep submits
+        // them after payment.
         try {
-          const { getSettings } = require('../_lib/cj');
-          const cjSettings = await getSettings(db);
-          if (cjSettings && cjSettings.autoFulfill) {
-            const { fulfillOrder } = require('../admin/supplier-fulfill');
-            await fulfillOrder(db, transactionResult.data.id);
+          const supplierOrders = require('../_lib/supplier-orders');
+          if (await supplierOrders.hasAutoFulfillSuppliers(db)) {
+            await supplierOrders.routeAndSubmit(db, transactionResult.data.id, null, {
+              submit: transactionResult.data.paymentStatus === 'paid',
+            });
           }
         } catch (ffError) {
-          console.error('[orders] CJ auto-fulfill failed:', ffError.message);
+          console.error('[orders] supplier routing failed:', ffError.message);
         }
       }
 

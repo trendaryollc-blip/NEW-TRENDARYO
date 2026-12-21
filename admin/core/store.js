@@ -30,7 +30,8 @@ var K = {
         creds: 'trendaryo_admin_creds',
         orders: 'trendaryo_orders',
         newsletter: 'trendaryo_newsletter',
-        reviews: 'trendaryo_reviews'
+        reviews: 'trendaryo_reviews',
+        suppliers: 'trendaryo_admin_suppliers'
     };
 
     function read(key, fallback) {
@@ -556,6 +557,17 @@ S.deleteProduct = function (id) {
             if ((list[i].rating || 5) <= 2) low.push(list[i]);
         }
         return { total: list.length, avg: list.length ? sum / list.length : 0, low: low };
+    };
+
+    /* ================= SUPPLIERS =================
+       Hydrated from /api/admin/suppliers; credentials never reach the client. */
+
+    S.suppliers = function () { return read(K.suppliers, []); };
+
+    S.supplier = function (id) {
+        var list = S.suppliers();
+        for (var i = 0; i < list.length; i++) if (String(list[i].id) === String(id)) return list[i];
+        return null;
     };
 
     /* ================= NEWSLETTER ================= */

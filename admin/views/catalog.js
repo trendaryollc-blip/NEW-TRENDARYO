@@ -716,6 +716,21 @@
         }
         var catList = '';
         for (var ck2 in catSet) catList += '<option value="' + U.esc(ck2) + '"></option>';
+
+        /* Supplier picker: the registry hydrated from /api/admin/suppliers.
+           A product assigned to a supplier that is no longer listed keeps its
+           value instead of being silently cleared. */
+        var supList = S.suppliers();
+        var supplierOpts = '';
+        for (var supI = 0; supI < supList.length; supI++) {
+            var spRow = supList[supI];
+            supplierOpts += '<option value="' + U.esc(spRow.id) + '"' + (p && String(p.supplierId) === String(spRow.id) ? ' selected' : '') + '>' +
+                U.esc(spRow.name) + (spRow.status && spRow.status !== 'active' ? ' (' + U.esc(spRow.status) + ')' : '') + '</option>';
+        }
+        if (p && p.supplierId && !S.supplier(p.supplierId)) {
+            supplierOpts += '<option value="' + U.esc(p.supplierId) + '" selected>' + U.esc(p.supplierId) + ' (not in registry)</option>';
+        }
+
         var body = '<div class="editor-layout"><div>' +
             '<div class="field"><label class="field__label">Product name <span class="req">*</span></label><div class="input-ai"><input class="input" id="edName" value="' + U.esc(p ? p.name : '') + '"><button class="ai-btn" type="button" data-gen="productTitle">' + A().icon('sparkles', 12) + 'Titles</button></div></div>' +
             '<div class="field"><label class="field__label">Description</label><div class="input-ai input-ai--stack"><textarea class="textarea textarea--tall" id="edDesc">' + U.esc(p ? p.description : '') + '</textarea><button class="ai-btn" type="button" data-gen="productDesc">' + A().icon('sparkles', 12) + 'Generate</button></div><div class="field__hint">Grounded in the real specs - the AI only writes what the catalogue supports.</div></div>' +
@@ -730,7 +745,7 @@
                 '<div class="field"><label class="field__label">Brand</label><input class="input" id="edBrand" value="' + U.esc(p ? (p.brand || '') : '') + '"></div>' +
             '</div>' +
             '<div class="field-row">' +
-                '<div class="field"><label class="field__label">Supplier ID</label><input class="input input--mono" id="edSupplier" value="' + U.esc(p && p.supplierId ? String(p.supplierId) : '') + '" placeholder="supplier doc id"><div class="field__hint">Links the item to its supplier and SLA clock.</div></div>' +
+                '<div class="field"><label class="field__label">Supplier</label><select class="select" id="edSupplier"><option value="">No supplier</option>' + supplierOpts + '</select><div class="field__hint">Routes this product\'s orders and starts the SLA clock.</div></div>' +
                 '<div class="field"><label class="field__label">Tags</label><input class="input" id="edTags" value="' + U.esc(p && Array.isArray(p.tags) ? p.tags.join(', ') : '') + '" placeholder="wireless, audio, gift"><div class="field__hint">Comma separated - feeds search and AI context.</div></div>' +
             '</div>' +
             '<div class="field"><label class="field__label">Cover image</label>' +

@@ -236,6 +236,17 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    /* ---------- multi-supplier system ---------- */
+    // Supplier records hold API credentials - only the Admin SDK (through
+    // admin-gated API routes) may read or write them. Clients never see keys.
+    match /suppliers/{supplierId} {
+      allow read, write: if false;
+    }
+    match /supplier_orders/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     /* ---------- deny anything else ---------- */
     match /{document=**} {
       allow read, write: if false;

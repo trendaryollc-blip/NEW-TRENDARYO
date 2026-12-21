@@ -1,11 +1,15 @@
 /**
  * CJ Dropshipping API client.
  * Docs: https://developers.cjdropshipping.com
- * Settings live in Firestore `settings/cj` ({ email, apiKey, accessToken, tokenExpiry }).
+ *
+ * Credentials come from a supplier document (`suppliers/:id.credentials`).
+ * When no supplier is passed the legacy single account in `settings/cj` is
+ * used, so older endpoints keep working during the migration.
  */
 'use strict';
 
 const BASE = 'https://developers.cjdropshipping.com/api2.0/v1';
+const SUPPLIERS = 'suppliers';
 
 async function getSettings(db) {
   const snap = await db.collection('settings').doc('cj').get();
@@ -14,6 +18,28 @@ async function getSettings(db) {
 
 async function saveSettings(db, data) {
   await db.collection('settings').doc('cj').set({ ...data, updatedAt: new Date().toISOString() }, { merge: true });
+}
+
+/* Credentials for a supplier, or the legacy settings/cj account. */
+async function credentialsFor(db, supplier) {
+  if (supplier && supplier.credentials) {
+    return { ...supplier.credentials, _supplierId: supplier.id };
+  }
+  const legacy = await getSettings(db);
+  return legacy ? { ...legacy, _supplierId: null } : null;
+}
+
+/* Persist token/api key back where they came from. */
+async function saveCredentials(db, supplier, creds, patch) {
+  if (supplier && supplier.id) {
+    const merged = Object.assign({}, creds, patch);
+    delete merged._supplierId;
+    await db.collection(SUPPLIERS).doc(supplier.id).set({ credentials: merged, updatedAt: new Date().toISOString() }, { merge: true });
+    supplier.credentials = merged;
+    return;
+  }
+  const clean = Object.assign({}, patch);
+  await saveSettings(db, clean);
 }
 
 async function request(path, { method = 'GET', token, body, query } = {}) {
@@ -37,29 +63,28 @@ async function request(path, { method = 'GET', token, body, query } = {}) {
   return json && json.data !== undefined ? json.data : json;
 }
 
-async function getToken(db) {
-  let s = await getSettings(db);
-  /* CJ authenticates with the API key alone (the docs' body is just
-     { apiKey }); requiring an email blocked accounts that only have a key. */
-  if (!s || !s.apiKey) throw new Error('CJ not configured - add your API key first');
-  if (s.accessToken && s.tokenExpiry && Date.now() < new Date(s.tokenExpiry).getTime() - 60000) {
-    return s.accessToken;
+async function getToken(db, supplier) {
+  const creds = await credentialsFor(db, supplier);
+  /* CJ authenticates with the API key alone (the docs' body is { apiKey }). */
+  if (!creds || !creds.apiKey) throw new Error('CJ not configured - add your API key first');
+  if (creds.accessToken && creds.tokenExpiry && Date.now() < new Date(creds.tokenExpiry).getTime() - 60000) {
+    return creds.accessToken;
   }
   /* CJ's auth endpoint is /authentication/getAccessToken. The old
-     /getAccessTokenV2 path answers "Interface not found", so every CJ call
-     (search, import, fulfil, tracking sync) failed before it started. */
+     /getAccessTokenV2 path answers "Interface not found". */
   const data = await request('/authentication/getAccessToken', {
     method: 'POST',
-    body: { apiKey: s.apiKey },
+    body: { apiKey: creds.apiKey },
   });
   const accessToken = data.accessToken;
   if (!accessToken) throw new Error('CJ did not return an access token - check your API key');
-  await saveSettings(db, { accessToken, tokenExpiry: data.accessTokenExpiryDate || new Date(Date.now() + 14 * 86400000).toISOString() });
+  const tokenExpiry = data.accessTokenExpiryDate || new Date(Date.now() + 180 * 86400000).toISOString();
+  await saveCredentials(db, supplier, creds, { accessToken, tokenExpiry });
   return accessToken;
 }
 
-async function call(db, path, opts = {}) {
-  const token = await getToken(db);
+async function call(db, path, opts = {}, supplier) {
+  const token = await getToken(db, supplier);
   try {
     return await request(path, { ...opts, token });
   } catch (err) {
@@ -68,17 +93,17 @@ async function call(db, path, opts = {}) {
         const { recordCjTokenFailure } = require('./health');
         await recordCjTokenFailure(db, err.message);
       } catch (ignored) { /* health must never mask the failure */ }
-      const s = await getSettings(db);
-      await saveSettings(db, { accessToken: null, tokenExpiry: null });
-      const fresh = await getToken(db);
-      return request(path, { ...opts, token: fresh || s.accessToken });
+      const creds = await credentialsFor(db, supplier);
+      if (creds) await saveCredentials(db, supplier, creds, { accessToken: null, tokenExpiry: null });
+      const fresh = await getToken(db, supplier);
+      return request(path, { ...opts, token: fresh });
     }
     throw err;
   }
 }
 
-async function searchProducts(db, q, { page = 1, size = 20 } = {}) {
-  const data = await call(db, '/product/list', { query: { productNameEn: q, pageNum: page, pageSize: size } });
+async function searchProducts(db, q, { page = 1, size = 20 } = {}, supplier) {
+  const data = await call(db, '/product/list', { query: { productNameEn: q, pageNum: page, pageSize: size } }, supplier);
   const list = (data && data.list) || [];
   return {
     total: data && data.total,
@@ -93,7 +118,7 @@ async function searchProducts(db, q, { page = 1, size = 20 } = {}) {
   };
 }
 
-async function createOrder(db, order, lineItems) {
+async function createOrder(db, order, lineItems, supplier) {
   const addr = order.shippingAddress || {};
   const body = {
     orderNumber: String(order.orderNumber || order.id),
@@ -109,15 +134,18 @@ async function createOrder(db, order, lineItems) {
     shippingPhone: addr.phone || '',
     products: lineItems.map((it) => ({ vid: it.vid, quantity: it.quantity })),
   };
-  return call(db, '/shopping/order/createOrderV2', { method: 'POST', body });
+  return call(db, '/shopping/order/createOrderV2', { method: 'POST', body }, supplier);
 }
 
-async function getOrderDetail(db, cjOrderId) {
-  return call(db, '/shopping/order/getOrderDetail', { query: { orderId: cjOrderId } });
+async function getOrderDetail(db, cjOrderId, supplier) {
+  return call(db, '/shopping/order/getOrderDetail', { query: { orderId: cjOrderId } }, supplier);
 }
 
-async function getTrackInfo(db, logisticName, trackNumber) {
-  return call(db, '/logistic/getTrackInfo', { query: { logisticName, trackNumber } });
+async function getTrackInfo(db, logisticName, trackNumber, supplier) {
+  return call(db, '/logistic/getTrackInfo', { query: { logisticName, trackNumber } }, supplier);
 }
 
-module.exports = { getSettings, saveSettings, getToken, searchProducts, createOrder, getOrderDetail, getTrackInfo };
+module.exports = {
+  getSettings, saveSettings, getToken, credentialsFor, saveCredentials,
+  searchProducts, createOrder, getOrderDetail, getTrackInfo,
+};
