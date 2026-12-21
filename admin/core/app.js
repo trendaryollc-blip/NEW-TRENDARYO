@@ -591,6 +591,11 @@
     App.start = function () {
         if (!App.guard()) return;
         App.buildShell();
+        /* Badges that live outside the loaded snapshot need a boot refresh:
+           the inbox unread count and open automations alerts used to stay 0
+           until their view was opened. */
+        try { if (views().inbox && views().inbox.refreshBadge) views().inbox.refreshBadge(); } catch (e) { /* badge stays empty */ }
+        try { if (views().automations && views().automations.refreshAlerts) views().automations.refreshAlerts(); } catch (e) { /* badge stays empty */ }
         window.addEventListener('hashchange', App.route);
         document.addEventListener('keydown', function (e) {
             if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {

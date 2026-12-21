@@ -152,12 +152,36 @@ async function handler(req, res) {
       const adminUser = await requireAdmin(req, res);
       if (!adminUser) return;
 
-      const snapshot = await db.collection('contact_messages')
-        .orderBy('createdAt', 'desc')
-        .limit(200)
-        .get();
+      /* Cursor pagination: ?limit=50&before=<createdAt of the last row>.
+         The inbox used to hard-cap at 200 with no way to see older mail. */
+      const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+      const before = String(req.query.before || '').trim();
+      let query = db.collection('contact_messages').orderBy('createdAt', 'desc');
+      if (before) query = query.startAfter(before);
+      const snapshot = await query.limit(limit).get();
       const data = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-      return res.status(200).json({ data });
+
+      /* Unread count for the sidebar badge: contact messages still marked
+         "new". Chats are auto-replied and carry no status, so they never
+         count as unread. Falls back to the loaded page if the aggregate
+         query is unavailable. */
+      let unread;
+      try {
+        const countSnap = await db.collection('contact_messages').where('status', '==', 'new').count().get();
+        unread = countSnap.data().count;
+      } catch (error) {
+        unread = data.filter((m) => m.status === 'new').length;
+      }
+
+      const last = data[data.length - 1];
+      return res.status(200).json({
+        data,
+        meta: {
+          unread,
+          limit,
+          nextCursor: data.length === limit && last ? last.createdAt : null,
+        },
+      });
     }
 
     return res.status(405).json({ error: { message: 'Method not allowed' } });

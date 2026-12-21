@@ -1,14 +1,17 @@
 /**
  * TRENDARYO ADMIN - Inbox (contact messages)
- * Reads /api/contact (admin-gated GET) and flips status through
- * /api/contact/:id (admin-gated PUT). Text fields arrive pre-escaped
- * from the server, so they render as-is; the email is the only raw field.
+ * Reads /api/contact (admin-gated GET, cursor paginated) and writes status
+ * and replies through /api/contact/:id (admin-gated PUT). Text fields arrive
+ * pre-escaped from the server, so they render as-is; the email is the only
+ * raw field.
  */
 (function () {
     'use strict';
 
     var V = window.TrendaryoAdminViews = window.TrendaryoAdminViews || {};
     var U = V.util;
+
+    var PAGE = 50;
 
     function app() { return window.TrendaryoAdminApp; }
     function A() { return window.TrendaryoAdmin; }
@@ -18,7 +21,10 @@
         payments: 'Payments', product: 'Product', account: 'Account', other: 'Other'
     };
 
-    var st = { q: '', filter: '', loading: true, error: '', list: [], loaded: false };
+    var st = {
+        q: '', filter: '', loading: true, error: '', list: [], loaded: false,
+        nextCursor: null, loadingMore: false
+    };
 
     function statusOf(m) {
         if (m.status === 'new' || m.status === 'handled') return m.status;
@@ -46,11 +52,12 @@
             var m = st.list[i];
             var s = statusOf(m);
             if (st.filter === 'new' && s !== 'new') continue;
-            if (st.filter === 'handled' && s === 'new') continue;
+            if (st.filter === 'handled' && s !== 'handled') continue;
             if (st.filter === 'message' && m.type !== 'message') continue;
             if (st.filter === 'chat' && m.type !== 'chat') continue;
             if (q) {
-                var hay = [m.name, m.email, m.topic, m.message].join(' ').toLowerCase();
+                /* Stored text is HTML-escaped; search what the admin sees. */
+                var hay = [unesc(m.name), m.email, m.topic, unesc(m.message)].join(' ').toLowerCase();
                 if (hay.indexOf(q) < 0) continue;
             }
             out.push(m);
@@ -58,25 +65,56 @@
         return out;
     }
 
-    function recount() {
-        var n = 0;
-        for (var i = 0; i < st.list.length; i++) if (statusOf(st.list[i]) === 'new') n++;
-        V.inbox.unread = n;
+    function badges() {
         try { app().badges(); } catch (e) { /* shell not ready */ }
     }
 
-    function load(root, ctx) {
-        st.loading = true;
-        st.error = '';
-        draw(root, ctx);
-        window.API.request('/contact').then(function (res) {
-            st.list = (res && res.data) || [];
+    function applyUnread(n) {
+        V.inbox.unread = Math.max(0, Number(n) || 0);
+        badges();
+    }
+
+    /* Fallback when the server does not report a total. */
+    function recount() {
+        var n = 0;
+        for (var i = 0; i < st.list.length; i++) if (statusOf(st.list[i]) === 'new') n++;
+        applyUnread(n);
+    }
+
+    function load(root, ctx, opts) {
+        opts = opts || {};
+        if (opts.more) {
+            if (st.loadingMore || !st.nextCursor) return;
+            st.loadingMore = true;
+            draw(root, ctx);
+        } else if (!opts.silent) {
+            st.loading = true;
+            st.error = '';
+            draw(root, ctx);
+        } else {
+            st.error = '';
+        }
+
+        var url = '/contact?limit=' + PAGE +
+            (opts.more && st.nextCursor ? '&before=' + encodeURIComponent(st.nextCursor) : '');
+
+        window.API.request(url).then(function (res) {
+            var rows = (res && res.data) || [];
+            if (opts.more) st.list = st.list.concat(rows);
+            else st.list = rows;
+            st.nextCursor = (res && res.meta && res.meta.nextCursor) || null;
             st.loading = false;
+            st.loadingMore = false;
             st.loaded = true;
-            recount();
+            st.error = '';
+            if (!opts.more) {
+                if (res && res.meta && typeof res.meta.unread === 'number') applyUnread(res.meta.unread);
+                else recount();
+            }
             draw(root, ctx);
         }, function (err) {
             st.loading = false;
+            st.loadingMore = false;
             st.loaded = true;
             st.error = (err && err.message) || 'Could not reach the server';
             draw(root, ctx);
@@ -84,14 +122,44 @@
     }
 
     function setStatus(root, ctx, m, status) {
-        window.API.request('/contact/' + encodeURIComponent(m.id), { method: 'PUT', body: { status: status } }).then(function () {
-            m.status = status;
-            m.handledBy = status === 'handled' ? (localStorage.getItem('adminEmail') || 'admin') : null;
-            recount();
-            app().toast(status === 'handled' ? 'Message marked as handled' : 'Message reopened', 'ok', 'Inbox');
+        var wasNew = statusOf(m) === 'new';
+        return window.API.request('/contact/' + encodeURIComponent(m.id), { method: 'PUT', body: { status: status } }).then(function (res) {
+            var d = res && res.data;
+            m.status = d ? d.status : status;
+            m.handledBy = d ? d.handledBy : null;
+            m.updatedAt = d ? d.updatedAt : m.updatedAt;
+            if (wasNew && statusOf(m) !== 'new') applyUnread(V.inbox.unread - 1);
+            else if (!wasNew && statusOf(m) === 'new') applyUnread(V.inbox.unread + 1);
+            app().toast(statusOf(m) === 'handled' ? 'Message marked as handled' : 'Message reopened', 'ok', 'Inbox');
             draw(root, ctx);
+            return true;
         }, function (err) {
             app().toast((err && err.message) || 'Update failed', 'danger', 'Inbox');
+            return false;
+        });
+    }
+
+    function sendReply(root, ctx, m, text) {
+        var wasNew = statusOf(m) === 'new';
+        return window.API.request('/contact/' + encodeURIComponent(m.id), { method: 'PUT', body: { reply: text } }).then(function (res) {
+            var d = res && res.data;
+            if (d) {
+                m.status = d.status;
+                m.handledBy = d.handledBy;
+                m.updatedAt = d.updatedAt;
+                if (d.replies) m.replies = d.replies;
+            }
+            if (wasNew) applyUnread(V.inbox.unread - 1);
+            var email = res && res.email;
+            var msg = email && email.ok ? 'Reply sent to the customer'
+                : email && email.skipped ? 'Reply saved - email skipped (no mail provider configured)'
+                : 'Reply saved on the message';
+            app().toast(msg, email && email.ok ? 'ok' : 'info', 'Inbox');
+            draw(root, ctx);
+            return true;
+        }, function (err) {
+            app().toast((err && err.message) || 'Reply failed', 'danger', 'Inbox');
+            return false;
         });
     }
 
@@ -100,11 +168,12 @@
         var body = root.querySelector('#ibBody');
         if (!body) return;
 
-        var newN = 0, chatN = 0, handledN = 0, i;
+        var newN = 0, handledN = 0, chatN = 0, i;
         for (i = 0; i < st.list.length; i++) {
             var s = statusOf(st.list[i]);
             if (s === 'new') newN++;
-            else handledN++;
+            else if (s === 'handled') handledN++;
+            /* Auto-replied chats are not handled - a human never touched them. */
             if (st.list[i].type === 'chat') chatN++;
         }
         var head = root.querySelector('#ibNewN');
@@ -158,6 +227,13 @@
                 '</div></td></tr>';
         }
         h += '</tbody></table></div>';
+
+        if (st.nextCursor || st.loadingMore) {
+            h += '<div style="padding:14px;text-align:center;">' +
+                (st.loadingMore ? '<span class="spinner"></span> <span class="fs-sm t-mute">Loading older messages...</span>'
+                    : '<button class="btn btn--sm" data-more type="button">Load older messages</button>') +
+                '</div>';
+        }
         body.innerHTML = h;
     }
 
@@ -201,6 +277,24 @@
             replyBlock = '<div class="t-label" style="margin:16px 0 6px;">Auto-reply sent in chat</div>' +
                 '<div class="panel" style="background:var(--surface-2);"><div class="panel__body" style="line-height:1.6;">' + m.reply + '</div></div>';
         }
+
+        var replies = Array.isArray(m.replies) ? m.replies : [];
+        var replyHistory = '';
+        if (replies.length) {
+            replyHistory = '<div class="t-label" style="margin:16px 0 6px;">Replies sent (' + replies.length + ')</div>';
+            for (var ri = 0; ri < replies.length; ri++) {
+                var r = replies[ri] || {};
+                replyHistory += '<div class="panel" style="background:var(--surface-2);margin-bottom:8px;">' +
+                    '<div class="panel__body" style="line-height:1.6;white-space:pre-wrap;">' + (r.text || '') + '</div>' +
+                    '<div class="fs-xs t-mute" style="padding:0 14px 10px;">' + App.esc(r.by || 'admin') +
+                    (r.at ? ' - ' + App.dateTime(r.at) : '') + '</div></div>';
+            }
+        }
+
+        var compose = '<div class="t-label" style="margin:16px 0 6px;">Reply</div>' +
+            '<textarea class="input" id="ibReplyText" rows="5" placeholder="Write a reply to ' + App.esc(to || 'the customer') + '..."></textarea>' +
+            '<div class="fs-xs t-mute" style="margin-top:6px;">Saved on this message and emailed to the customer when a mail provider is configured.</div>';
+
         var metaBlock = (m.handledBy || m.updatedAt) ?
             '<div class="fs-xs t-mute" style="margin-top:12px;">' +
             (m.status === 'handled' && m.handledBy ? 'Handled by ' + App.esc(m.handledBy) : '') +
@@ -218,7 +312,7 @@
                 '</div>' +
                 '<div class="t-label" style="margin-bottom:6px;">Message</div>' +
                 '<div class="panel" style="background:var(--surface-2);"><div class="panel__body" style="white-space:pre-wrap;line-height:1.6;">' + (m.message || '') + '</div></div>' +
-                replyBlock + metaBlock,
+                replyBlock + replyHistory + compose + metaBlock,
             foot: '<button class="btn btn--sm" data-copy type="button">' + A().icon('copy', 13) + 'Copy email</button>' +
                 '<span class="spacer"></span>' +
                 '<button class="btn btn--sm" data-toggle type="button">' +
@@ -226,7 +320,8 @@
                 '</button>' +
                 (m.email ? '<a class="btn btn--primary" data-reply href="' + App.esc(replyHref) + '"' +
                     (opensWebMail ? ' target="_blank" rel="noopener"' : '') + '>' +
-                    A().icon('send', 13) + 'Reply by email</a>' : ''),
+                    A().icon('send', 13) + 'Reply by email</a>' : '') +
+                '<button class="btn btn--primary" data-send-reply type="button">' + A().icon('send', 13) + 'Send reply</button>',
             onMount: function (drawerRoot) {
                 var replyBtn = drawerRoot.querySelector('[data-reply]');
                 if (replyBtn) replyBtn.addEventListener('click', function () {
@@ -256,8 +351,22 @@
                 var toggleBtn = drawerRoot.querySelector('[data-toggle]');
                 if (toggleBtn) toggleBtn.addEventListener('click', function () {
                     var next = statusOf(m) === 'new' ? 'handled' : 'new';
-                    setStatus(root, ctx, m, next);
-                    App.drawer.close();
+                    toggleBtn.disabled = true;
+                    setStatus(root, ctx, m, next).then(function (ok) {
+                        if (ok) App.drawer.close();
+                        else toggleBtn.disabled = false;
+                    });
+                });
+                var sendBtn = drawerRoot.querySelector('[data-send-reply]');
+                var replyText = drawerRoot.querySelector('#ibReplyText');
+                if (sendBtn && replyText) sendBtn.addEventListener('click', function () {
+                    var text = replyText.value.trim();
+                    if (!text) { replyText.focus(); App.toast('Write a reply first', 'warn', 'Inbox'); return; }
+                    sendBtn.disabled = true;
+                    sendReply(root, ctx, m, text).then(function (ok) {
+                        if (ok) App.drawer.close();
+                        else sendBtn.disabled = false;
+                    });
                 });
             }
         });
@@ -268,6 +377,16 @@
         icon: 'inbox',
         sub: 'Contact form messages and live chats - reply straight from here',
         unread: 0,
+
+        /* Called from the shell boot so the sidebar badge is right before the
+           inbox is ever opened. */
+        refreshBadge: function () {
+            if (!window.API || !window.API.request) return;
+            window.API.request('/contact?limit=1').then(function (res) {
+                if (res && res.meta && typeof res.meta.unread === 'number') applyUnread(res.meta.unread);
+            }, function () { /* keep the current badge on failure */ });
+        },
+
         render: function (root, ctx) {
             var App = ctx.App;
 
@@ -278,7 +397,7 @@
                     U.kpi('mail', 'stat__icon--warn', 'New', '<span id="ibNewN">0</span>', 'awaiting a reply') +
                     U.kpi('check', 'stat__icon--ok', 'Handled', '<span id="ibHandledN">0</span>', 'worked or closed') +
                     U.kpi('send', '', 'Live chats', '<span id="ibChatN">0</span>', 'auto-replied in widget') +
-                    U.kpi('inbox', '', 'Total', '<span id="ibTotalN">0</span>', 'last 200 stored') +
+                    U.kpi('inbox', '', 'Total', '<span id="ibTotalN">0</span>', 'loaded from server') +
                 '</div>' +
 
                 '<div class="panel"><div class="toolbar">' +
@@ -297,6 +416,7 @@
             q.addEventListener('input', App.debounce(function () { st.q = q.value; draw(root, ctx); }, 200));
 
             root.querySelector('#ibBody').addEventListener('click', function (e) {
+                if (e.target.closest('[data-more]')) { load(root, ctx, { more: true }); return; }
                 var t = e.target.closest('[data-view]') || e.target.closest('[data-open]');
                 if (!t) return;
                 var id = t.getAttribute('data-view') || t.getAttribute('data-open');
@@ -318,8 +438,14 @@
 
             root.querySelector('#ibRefresh').addEventListener('click', function () { load(root, ctx); });
 
-            if (!st.loaded) load(root, ctx);
-            else { recount(); draw(root, ctx); }
+            if (!st.loaded) {
+                load(root, ctx);
+            } else {
+                /* Show what we have, then refetch: new messages arrive while the
+                   admin is elsewhere and the list used to never update again. */
+                draw(root, ctx);
+                load(root, ctx, { silent: true });
+            }
         }
     };
 
