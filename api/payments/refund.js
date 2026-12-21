@@ -13,13 +13,27 @@ module.exports = async function handler(req, res) {
     if (!adminUser) return;
 
     if (req.method === 'POST') {
-      const { paymentId, amount, reason } = req.body;
+      const { amount, reason } = req.body;
+      let { paymentId } = req.body;
+      const { orderId } = req.body;
+
+      const { db } = initFirebase();
+
+      /* The orders board only knows the order - resolve its payment here so
+         the refund button can actually return the money instead of just
+         relabelling the ledger. */
+      if (!paymentId && orderId) {
+        const ps = await db.collection('payments')
+          .where('orderId', '==', String(orderId))
+          .where('status', '==', 'succeeded')
+          .limit(1)
+          .get();
+        if (!ps.empty) paymentId = ps.docs[0].id;
+      }
 
       if (!paymentId) {
         return res.status(400).json({ error: { message: 'Payment ID is required' } });
       }
-
-      const { db } = initFirebase();
 
       const paymentDoc = await db.collection('payments').doc(paymentId).get();
       if (!paymentDoc.exists) {
@@ -71,7 +85,7 @@ module.exports = async function handler(req, res) {
           refundAmount: amount || paymentData.amount,
           updatedAt: new Date().toISOString(),
         });
-        if (refundStatus === 'refunded' && oSnap.exists) {
+        if (refundStatus === 'refunded' && beforeStatus !== 'refunded' && beforeStatus !== 'cancelled' && oSnap.exists) {
           try {
             const { restockForOrder } = require('../_lib/stock');
             await restockForOrder(db, { id: oSnap.id, ...oSnap.data() }, 'refund', adminUser.uid);

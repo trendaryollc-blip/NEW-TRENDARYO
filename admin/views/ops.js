@@ -401,6 +401,7 @@
                 ((o.riskLevel === 'review' || o.riskLevel === 'disputed') ? '<button class="btn btn--sm" data-orr type="button" title="Clear the risk hold">' + A2.icon('shieldCheck', 13) + 'Release risk hold</button>' : '') +
                 (canMove(o, 'cancelled') && o.status !== 'delivered' ? '<button class="btn btn--danger btn--sm" data-oc type="button">Cancel</button>' : '') +
                 (canMove(o, 'refunded') ? '<button class="btn btn--sm" data-orf type="button">Mark refunded</button>' : '') +
+                (o.paymentStatus === 'paid' ? '<button class="btn btn--sm" data-opr type="button">Refund payment</button>' : '') +
                 (nx ? '<button class="btn btn--primary" data-onx type="button">' + A2.icon('zap', 13) + 'Advance to ' + nx + '</button>' : '<span class="badge badge--ok">Journey complete</span>'),
             onMount: function (root) {
                 var nxBtn = root.querySelector('[data-onx]');
@@ -424,12 +425,31 @@
                 });
                 var rBtn = root.querySelector('[data-orf]');
                 if (rBtn) rBtn.addEventListener('click', function () {
-                    App.confirm({ title: 'Mark as refunded?', message: '<p class="t-body">Records the refund on the ledger. Process the actual money in your payment dashboard.</p>', okText: 'Mark refunded' }).then(function (ok) {
+                    App.confirm({ title: 'Mark as refunded?', message: '<p class="t-body">Records the refund on the ledger only. To actually return the money use <b>Refund payment</b>.</p>', okText: 'Mark refunded' }).then(function (ok) {
                         if (!ok) return;
                         if (!moveOrder(S, App, o, 'refunded')) return;
                         App.toast(o.id + ' marked refunded', 'ok', 'Orders');
                         App.drawer.close();
                         if (app().current === 'orders') App.route();
+                    });
+                });
+                /* Real money refund: Stripe charge + order state + restock in
+                   one server call (api/payments/refund.js). */
+                var prBtn = root.querySelector('[data-opr]');
+                if (prBtn) prBtn.addEventListener('click', function () {
+                    App.confirm({ title: 'Refund the payment?', message: '<p class="t-body">Refunds the Stripe charge for <b>' + U.esc(o.id) + '</b> and restocks the order. This moves real money.</p>', okText: 'Refund payment', danger: true }).then(function (ok) {
+                        if (!ok) return;
+                        prBtn.disabled = true;
+                        window.API.request('/payments/refund', { method: 'POST', body: { orderId: o.id } }).then(function (res) {
+                            var d = (res && res.data) || {};
+                            App.toast('Refunded ' + U.money(d.amount || 0) + ' - Stripe refund ' + (d.refundId || 'sent'), 'ok', 'Orders');
+                            App.drawer.close();
+                            if (window.TrendaryoAdminSync && window.TrendaryoAdminSync.reloadOrders) window.TrendaryoAdminSync.reloadOrders();
+                            if (app().current === 'orders') App.route();
+                        }, function (err) {
+                            prBtn.disabled = false;
+                            App.toast((err && err.message) || 'Refund failed', 'danger', 'Orders');
+                        });
                     });
                 });
                 /* F6: server-side risk release. */
