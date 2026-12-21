@@ -109,6 +109,7 @@ function publicView(doc) {
         lastWebhookAt: doc.lastWebhookAt || null,
         callCount: doc.callCount || 0,
         webhookFailCount: doc.webhookFailCount || 0,
+        webhookLog: Array.isArray(doc.webhookLog) ? doc.webhookLog.slice(-20) : [],
     };
 }
 
@@ -130,22 +131,68 @@ function validWebhookUrl(url) {
 }
 
 /**
+ * One delivery attempt. Posts the body, records the outcome (status, error,
+ * rolling log) on the integration doc and returns a result row. Never throws.
+ */
+async function deliver(db, docId, it, body, event, opts) {
+    opts = opts || {};
+    const url = validWebhookUrl(it.webhookUrl);
+    if (!url) return { id: docId, ok: false, status: null, error: 'no_webhook_url' };
+    const at = new Date().toISOString();
+    const base = {
+        lastWebhookAt: at,
+        webhookLastBody: body,
+        webhookLastEvent: event,
+    };
+    try {
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'User-Agent': 'Trendaryo-Integrations/1.0',
+                'X-Trendaryo-Event': event,
+                'X-Trendaryo-Signature': signWebhook(it.webhookSecret || '', body),
+            },
+            body,
+            signal: AbortSignal.timeout(8000),
+        });
+        const entry = { at, event, ok: !!res.ok, status: res.status || null, error: res.ok ? '' : 'HTTP ' + res.status, test: !!opts.test };
+        db.collection('integrations').doc(docId).update(Object.assign(base, {
+            webhookStatus: res.ok ? 'delivered' : 'failed',
+            webhookFailCount: res.ok ? (it.webhookFailCount || 0) : (it.webhookFailCount || 0) + 1,
+            webhookLog: (Array.isArray(it.webhookLog) ? it.webhookLog : []).concat(entry).slice(-20),
+        })).catch(() => {});
+        return { id: docId, ok: !!res.ok, status: res.status || null };
+    } catch (e) {
+        console.error('[integrations] webhook delivery failed for', docId, e.message);
+        const entry = { at, event, ok: false, status: null, error: String(e.message || e), test: !!opts.test };
+        db.collection('integrations').doc(docId).update(Object.assign(base, {
+            webhookStatus: 'failed',
+            webhookFailCount: (it.webhookFailCount || 0) + 1,
+            webhookLog: (Array.isArray(it.webhookLog) ? it.webhookLog : []).concat(entry).slice(-20),
+        })).catch(() => {});
+        return { id: docId, ok: false, status: null, error: String(e.message || e) };
+    }
+}
+
+/**
  * Push a store event to every connected service that configured a webhook
  * URL. Signed so the receiver can verify it came from Trendaryo (and, being
- * HMAC-wrapped, that it was not replayed). Never throws.
+ * HMAC-wrapped, that it was not replayed). Never throws; returns per-delivery
+ * results so callers can report an honest success/failure.
  */
 async function notifyStoreEvent(db, order, event, extra, onlyId) {
+    const results = [];
     try {
         const name = typeof event === 'string' ? event : String(event || '');
-        if (!name) return;
+        if (!name) return results;
         const snapshot = await db.collection('integrations').where('status', '==', 'active').get();
-        if (snapshot.empty) return;
+        if (snapshot.empty) return results;
 
         for (const doc of snapshot.docs) {
             if (onlyId && doc.id !== onlyId) continue;
             const it = doc.data();
-            const url = validWebhookUrl(it.webhookUrl);
-            if (!url || (Array.isArray(it.webhookEvents) && !it.webhookEvents.includes(name))) continue;
+            if (!validWebhookUrl(it.webhookUrl) || (Array.isArray(it.webhookEvents) && !it.webhookEvents.includes(name))) continue;
             /* Body is per-connection so the receiver knows exactly which store
                connection produced the push (several stores can share one URL). */
             const body = JSON.stringify({
@@ -166,34 +213,19 @@ async function notifyStoreEvent(db, order, event, extra, onlyId) {
                 },
                 extra: extra || null,
             });
-            try {
-                const res = await fetch(url, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'User-Agent': 'Trendaryo-Integrations/1.0',
-                        'X-Trendaryo-Event': name,
-                        'X-Trendaryo-Signature': signWebhook(it.webhookSecret || '', body),
-                    },
-                    body,
-                    signal: AbortSignal.timeout(8000),
-                });
-                db.collection('integrations').doc(doc.id).update({
-                    lastWebhookAt: new Date().toISOString(),
-                    webhookStatus: res.ok ? 'delivered' : 'failed',
-                }).catch(() => {});
-            } catch (e) {
-                console.error('[integrations] webhook delivery failed for', doc.id, e.message);
-                db.collection('integrations').doc(doc.id).update({
-                    lastWebhookAt: new Date().toISOString(),
-                    webhookStatus: 'failed',
-                    webhookFailCount: (it.webhookFailCount || 0) + 1,
-                }).catch(() => {});
-            }
+            results.push(await deliver(db, doc.id, it, body, name, { test: !!(extra && extra.test) }));
         }
     } catch (e) {
         console.error('[integrations] notifyStoreEvent failed:', e.message);
     }
+    return results;
+}
+
+/* Re-send the exact body of the last delivery with a fresh signature. */
+async function redeliver(db, it) {
+    if (!it || !it.id) return { ok: false, error: 'not_found' };
+    if (!it.webhookLastBody) return { ok: false, error: 'nothing_to_retry' };
+    return deliver(db, it.id, it, it.webhookLastBody, it.webhookLastEvent || 'order.created', { test: true });
 }
 
 /* The endpoints a connected service calls, relative to the store root. */
@@ -222,4 +254,5 @@ module.exports = {
     signWebhook,
     validWebhookUrl,
     notifyStoreEvent,
+    redeliver,
 };

@@ -34,6 +34,11 @@
             scopes: ['products.read', 'orders.read']
         },
         {
+            appId: 'fulfillment', name: 'Fulfilment / 3PL', icon: 'truck',
+            desc: 'Reads shipped orders and pushes carrier + tracking numbers back to the store',
+            scopes: ['orders.read', 'fulfillments.write']
+        },
+        {
             appId: 'custom', name: 'Custom service / webhook', icon: 'puzzle',
             desc: 'Any other tool - name it yourself and hand-pick the scopes it receives',
             scopes: ['products.read']
@@ -94,19 +99,23 @@
     /* ================= load ================= */
 
     function load(root, ctx) {
+        /* Remember the live view: mutations happen from drawers, which have
+           no root of their own - without this the table and KPIs never
+           redrew after rotate/revoke/save. */
+        if (root) { st.root = root; st.ctx = ctx; }
         st.loading = true;
         st.error = '';
-        if (root) draw(root, ctx);
+        draw(st.root, st.ctx);
         window.API.request('/admin/integrations').then(function (res) {
             st.list = (res.data && Object.prototype.toString.call(res.data) === '[object Array]') ? res.data : ((res.data && res.data.data) || []);
             st.scopes = res.scopes || [];
             st.loading = false;
             st.loaded = true;
-            if (root) draw(root, ctx);
+            draw(st.root, st.ctx);
         }, function (err) {
             st.loading = false;
             st.error = (err && err.message) || 'Could not reach the server';
-            if (root) draw(root, ctx);
+            draw(st.root, st.ctx);
         });
     }
 
@@ -172,6 +181,7 @@
         if ((data.scopes || []).indexOf('products.read') >= 0) urls.push({ m: 'GET', u: b + '/api/integrations/v1/products', d: 'Read catalog' });
         if ((data.scopes || []).indexOf('products.write') >= 0) urls.push({ m: 'POST', u: b + '/api/integrations/v1/products', d: 'Push products (drafts)' });
         if ((data.scopes || []).indexOf('orders.read') >= 0) urls.push({ m: 'GET', u: b + '/api/integrations/v1/orders', d: 'Read orders' });
+        if ((data.scopes || []).indexOf('fulfillments.write') >= 0) urls.push({ m: 'POST', u: b + '/api/integrations/v1/tracking', d: 'Push carrier + tracking number' });
 
         var rows = '';
         for (var i = 0; i < urls.length; i++) {
@@ -199,7 +209,8 @@
             title: 'Linking code generated',
             sub: app().esc(serviceName) + ' is ready to connect',
             body:
-                '<div class="badge badge--warn" style="margin-bottom:10px;">' + A().icon('shieldCheck', 13) + ' Copy it now - this code is shown once and never again</div>' +
+                '<div class="row row--between" style="margin-bottom:10px;"><div class="badge badge--warn">' + A().icon('shieldCheck', 13) + ' Copy it now - this code is shown once and never again</div>' +
+                '<button class="btn btn--sm" id="inPing" type="button">' + A().icon('wifi', 13) + 'Ping endpoint</button></div>' +
                 codeBlock('inCode', data.code) +
                 '<div class="panel" style="margin-top:14px;"><div class="panel__head"><div><div class="panel__title">Endpoints the service can call</div>' +
                 '<div class="panel__subtitle">Auth header: <b>Authorization: Bearer &lt;linking code&gt;</b> or <b>x-trendaryo-key</b></div></div></div>' +
@@ -210,12 +221,42 @@
             onMount: function (root2) {
                 var btns = root2.querySelectorAll('[data-copy]');
                 for (var k = 0; k < btns.length; k++) btns[k].addEventListener('click', function () { copyText(this.getAttribute('data-copy')); });
+                var ping = root2.querySelector('#inPing');
+                if (ping) ping.addEventListener('click', function () {
+                    var btn = this;
+                    btn.disabled = true;
+                    fetch('/api/integrations/v1/ping', { headers: { Authorization: 'Bearer ' + data.code } })
+                        .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+                        .then(function (x) {
+                            btn.disabled = false;
+                            var msg = x.ok ? 'Connection healthy - the linking code works'
+                                : ((x.body.error && x.body.error.message) || 'Ping failed');
+                            app().toast(msg, x.ok ? 'ok' : 'danger', 'Integrations');
+                        })
+                        .catch(function () { btn.disabled = false; app().toast('Ping failed - network error', 'danger', 'Integrations'); });
+                });
             }
         });
         load(null, ctx);
     }
 
     function openHookEditor(ctx, row) {
+        function logHtml() {
+            var log = row.webhookLog || [];
+            if (!log.length) return '<div class="bl-empty" style="margin-top:12px;">No deliveries recorded yet.</div>';
+            var h = '<div class="t-label" style="margin:16px 0 6px;">Delivery log <span class="t-mute">(last 20)</span></div>' +
+                '<div class="table-wrap"><table class="table table--compact"><tbody>';
+            for (var i = log.length - 1; i >= 0; i--) {
+                var e = log[i] || {};
+                h += '<tr><td>' + app().esc(e.event || 'event') + (e.test ? ' <span class="badge badge--neutral">test</span>' : '') + '</td>' +
+                    '<td>' + (e.ok ? '<span class="badge badge--ok">delivered</span>' : '<span class="badge badge--danger">failed</span>') +
+                    (e.status ? ' <span class="fs-xs t-mute">' + app().esc(String(e.status)) + '</span>' : '') + '</td>' +
+                    '<td class="fs-xs t-mute">' + app().esc(e.error || '') + '</td>' +
+                    '<td class="fs-xs t-mute">' + (e.at ? app().ago(e.at) : '') + '</td></tr>';
+            }
+            return h + '</tbody></table></div>';
+        }
+
         app().drawer.open({
             title: 'Webhook - ' + row.appName,
             sub: 'Pushes order.created (signed) to this URL the second an order is paid',
@@ -225,15 +266,35 @@
                 (row.webhookStatus ? '<div class="fs-sm">Last push: <b>' + app().esc(row.webhookStatus) + '</b>' +
                     (row.lastWebhookAt ? ' <span class="t-mute">(' + app().ago(row.lastWebhookAt) + ')</span>' : '') +
                     (row.webhookFailCount ? ' <span class="badge badge--danger">' + row.webhookFailCount + ' failed</span>' : '') + '</div>' : '') +
-                (row.webhookUrl && row.webhookSecret ? '<div class="fs-xs t-mute" style="margin-top:8px;">Current signing secret (shared, verifiable HMAC):</div>' + codeBlock('hkSecret', row.webhookSecret) : ''),
-            foot: '<button class="btn btn--sm" id="hkTest" type="button">' + A().icon('zap', 13) + 'Send test event</button>' +
+                (row.webhookUrl && row.webhookSecret
+                    ? '<div class="row row--between" style="margin-top:10px;"><span class="fs-xs t-mute">Current signing secret (shared, verifiable HMAC):</span>' +
+                      '<button class="btn btn--sm" id="hkRotateSecret" type="button">' + A().icon('refresh', 12) + 'Rotate secret</button></div>' +
+                      codeBlock('hkSecret', row.webhookSecret)
+                    : '') +
+                logHtml(),
+            foot: '<button class="btn btn--sm" id="hkRetry" type="button">' + A().icon('undo', 13) + 'Retry last</button>' +
+                  '<button class="btn btn--sm" id="hkTest" type="button">' + A().icon('zap', 13) + 'Send test event</button>' +
                   '<button class="btn btn--primary" id="hkSave" type="button">' + A().icon('save', 14) + 'Save webhook</button>',
             onMount: function (root2) {
+                function post(action, btn, label) {
+                    btn.disabled = true;
+                    window.API.request('/admin/integrations/' + encodeURIComponent(row.id), {
+                        method: 'POST',
+                        body: { action: action }
+                    }).then(function (res) {
+                        btn.disabled = false;
+                        var d = (res && res.data) || {};
+                        if (d.ok) app().toast(label + ' delivered (' + d.delivered + '/' + d.attempted + ')', 'ok', 'Integrations');
+                        else app().toast(label + ' failed - ' + (d.attempted ? d.delivered + '/' + d.attempted + ' delivered' : 'no delivery attempted'), 'danger', 'Integrations');
+                        load(null, ctx);
+                    }, function (err) {
+                        btn.disabled = false;
+                        app().toast((err && err.message) || 'Request failed', 'danger', 'Integrations');
+                    });
+                }
+
                 root2.querySelector('#hkSave').addEventListener('click', function () {
                     var url = root2.querySelector('#hkUrl').value.trim();
-                    /* The server silently stores '' for anything that is not a
-                       valid https URL (and clears the signing secret) - refuse
-                       it here instead of toasting success. */
                     if (url && !/^https:\/\/[^\s]+$/i.test(url)) {
                         app().toast('Webhook URL must start with https://', 'warn', 'Integrations');
                         return;
@@ -247,21 +308,94 @@
                         load(null, ctx);
                     }, function (err) { app().toast((err && err.message) || 'Save failed', 'danger', 'Integrations'); });
                 });
-                root2.querySelector('#hkTest').addEventListener('click', function () {
+                root2.querySelector('#hkTest').addEventListener('click', function () { post('test', this, 'Test event'); });
+                root2.querySelector('#hkRetry').addEventListener('click', function () { post('retry', this, 'Retry'); });
+                var rot = root2.querySelector('#hkRotateSecret');
+                if (rot) rot.addEventListener('click', function () {
                     var btn = this;
                     btn.disabled = true;
                     window.API.request('/admin/integrations/' + encodeURIComponent(row.id), {
                         method: 'POST',
-                        body: { action: 'test' }
-                    }).then(function () {
+                        body: { action: 'rotate-secret' }
+                    }).then(function (res) {
                         btn.disabled = false;
-                        app().toast('Sample order.created sent - check the receiver logs', 'ok', 'Integrations');
+                        var secret = res && res.data ? res.data.webhookSecret : '';
+                        row.webhookSecret = secret;
+                        var pre = root2.querySelector('#hkSecret');
+                        if (pre && secret) pre.textContent = secret;
+                        app().toast('Signing secret rotated - update the receiver', 'ok', 'Integrations');
+                        load(null, ctx);
                     }, function (err) {
                         btn.disabled = false;
-                        app().toast((err && err.message) || 'Test failed', 'danger', 'Integrations');
+                        app().toast((err && err.message) || 'Rotate failed', 'danger', 'Integrations');
                     });
                 });
             }
+        });
+    }
+
+    function openConnectionEditor(ctx, row) {
+        var checks = '';
+        for (var i = 0; i < st.scopes.length; i++) {
+            var s = st.scopes[i];
+            checks += '<label class="row" style="gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;cursor:pointer;">' +
+                '<input type="checkbox" data-escope="' + app().esc(s.key) + '"' + ((row.scopes || []).indexOf(s.key) >= 0 ? ' checked' : '') + '>' +
+                '<div style="flex:1;"><div class="fs-sm fw-600">' + app().esc(s.label) + '</div>' +
+                '<div class="fs-xs t-mute">' + app().esc(s.desc || s.key) + '</div></div></label>';
+        }
+        app().drawer.open({
+            title: 'Edit - ' + row.appName,
+            sub: 'Name, note and permissions - the linking code stays the same',
+            body:
+                '<div style="margin-bottom:12px;"><label class="fs-sm fw-600" for="ieName">Service name</label>' +
+                '<input class="input" id="ieName" type="text" value="' + app().esc(row.appName || '') + '"></div>' +
+                '<div style="margin-bottom:12px;"><label class="fs-sm fw-600" for="ieNote">Note</label>' +
+                '<input class="input" id="ieNote" type="text" value="' + app().esc(row.note || '') + '" placeholder="What is this connection for?"></div>' +
+                '<div><label class="fs-sm fw-600" style="display:block;margin-bottom:6px;">Permissions (scopes)</label>' + checks + '</div>',
+            foot: '<span class="spacer"></span><button class="btn" type="button" data-dc>Cancel</button>' +
+                  '<button class="btn btn--primary" id="ieSave" type="button">' + A().icon('save', 14) + 'Save</button>',
+            onMount: function (root2) {
+                root2.querySelector('[data-dc]').addEventListener('click', function () { app().drawer.close(); });
+                root2.querySelector('#ieSave').addEventListener('click', function () {
+                    var btn = this;
+                    var scopes = [];
+                    var inputs = root2.querySelectorAll('[data-escope]');
+                    for (var k = 0; k < inputs.length; k++) if (inputs[k].checked) scopes.push(inputs[k].getAttribute('data-escope'));
+                    if (!scopes.length) { app().toast('Grant at least one permission', 'warn', 'Integrations'); return; }
+                    btn.disabled = true;
+                    window.API.request('/admin/integrations/' + encodeURIComponent(row.id), {
+                        method: 'PATCH',
+                        body: {
+                            appName: root2.querySelector('#ieName').value.trim(),
+                            note: root2.querySelector('#ieNote').value.trim(),
+                            scopes: scopes
+                        }
+                    }).then(function () {
+                        app().toast('Connection updated', 'ok', 'Integrations');
+                        app().drawer.close();
+                        load(null, ctx);
+                    }, function (err) {
+                        btn.disabled = false;
+                        app().toast((err && err.message) || 'Update failed', 'danger', 'Integrations');
+                    });
+                });
+            }
+        });
+    }
+
+    function deleteConnection(ctx, row) {
+        app().confirm({
+            title: 'Delete ' + row.appName + '?',
+            message: '<p class="t-body">The connection and its delivery log are removed permanently. Any service still using its code stops working immediately.</p>',
+            okText: 'Delete permanently',
+            danger: true
+        }).then(function (ok) {
+            if (!ok) return;
+            window.API.request('/admin/integrations/' + encodeURIComponent(row.id) + '?purge=1', { method: 'DELETE' })
+                .then(function () {
+                    app().toast(row.appName + ' deleted', 'ok', 'Integrations');
+                    load(null, ctx);
+                }, function (err) { app().toast((err && err.message) || 'Delete failed', 'danger', 'Integrations'); });
         });
     }
 
@@ -302,6 +436,7 @@
     /* ================= render ================= */
 
     function draw(root, ctx) {
+        if (!root) return;
         var el = root.querySelector('#itBody');
         if (!el) return;
 
@@ -351,6 +486,7 @@
                     '<td class="fs-sm t-mute">' + (r.lastUsedAt ? app().ago(r.lastUsedAt) : 'never') + '</td>' +
                     '<td style="text-align:right;white-space:nowrap;">' +
                         '<button class="icon-btn" data-id="' + app().esc(r.id) + '" data-act="hook" title="Webhook">' + A().icon('wifi', 13) + '</button> ' +
+                        '<button class="icon-btn" data-id="' + app().esc(r.id) + '" data-act="edit" title="Edit name, note, scopes">' + A().icon('pencil', 13) + '</button> ' +
                         '<button class="icon-btn" data-id="' + app().esc(r.id) + '" data-act="rot" title="Rotate code">' + A().icon('refresh', 13) + '</button> ';
 
                 if (r.status === 'active') {
@@ -358,6 +494,7 @@
                 } else {
                     table += '<button class="icon-btn" data-id="' + app().esc(r.id) + '" data-act="activate" title="Reconnect">' + A().icon('check', 13) + '</button>';
                 }
+                table += ' <button class="icon-btn" data-id="' + app().esc(r.id) + '" data-act="del" title="Delete permanently">' + A().icon('trash', 13) + '</button>';
                 table += '</td></tr>';
             }
         }
@@ -393,6 +530,8 @@
                     if (!row) return;
                     if (act === 'rot') rotate(ctx, row);
                     else if (act === 'hook') openHookEditor(ctx, row);
+                    else if (act === 'edit') openConnectionEditor(ctx, row);
+                    else if (act === 'del') deleteConnection(ctx, row);
                     else if (act === 'revoke') setStatus(ctx, row, 'revoked');
                     else if (act === 'activate') setStatus(ctx, row, 'active');
                 });
