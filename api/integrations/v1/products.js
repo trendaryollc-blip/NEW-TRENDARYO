@@ -2,6 +2,7 @@ const { FieldValue } = require('firebase-admin/firestore');
 const { initFirebase } = require('../../_lib/firebase');
 const { applyRateLimit } = require('../../_lib/security');
 const integrations = require('../../_lib/integrations');
+const { authenticate } = require('../../_lib/integrations');
 
 /**
  * External service endpoint: catalog bridge.

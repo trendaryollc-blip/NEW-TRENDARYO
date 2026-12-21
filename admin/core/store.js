@@ -18,6 +18,11 @@ var K = {
         settings: 'trendaryo_admin_settings',
         products: 'trendaryo_admin_products',
         customers: 'trendaryo_admin_customers',
+        /* Admin-typed contacts live apart from the server mirror so a
+           hydration can never wipe them, and removals of server contacts
+           are remembered as tombstones (otherwise they reappear on reload). */
+        manualCustomers: 'trendaryo_admin_manual_customers',
+        customerTombs: 'trendaryo_admin_customer_tombstones',
         content: 'trendaryo_admin_content',
         blog: 'trendaryo_admin_blog',
         ai: 'trendaryo_admin_ai',
@@ -159,7 +164,10 @@ S.product = function (id) {
 
     /* ---- product mutations ---- */
 
-    var EDITABLE = ['name', 'description', 'price', 'oldPrice', 'badge', 'emoji', 'image', 'stock', 'hidden', 'seo'];
+    var EDITABLE = ['name', 'description', 'price', 'oldPrice', 'badge', 'emoji', 'image', 'stock', 'hidden', 'seo',
+        /* Ops fields the editor submits - dropping them locally made the next
+           save send the stale value back over the server's. */
+        'costPrice', 'reorderPoint', 'leadTimeDays'];
 
 S.saveProduct = function (id, patch) {
         var o = overrides();
@@ -251,7 +259,12 @@ S.deleteProduct = function (id) {
 
     /* ================= ORDERS ================= */
 
-    S.STATUS_FLOW = ['processing', 'packed', 'shipped', 'delivered'];
+    /* Mirrors the server state machine in api/_lib/order-state.js. The old
+       array started at 'processing', so pending/confirmed orders - every new
+       order - had no next stage, showed "Journey complete" and were not
+       counted as open. */
+    S.STATUS_FLOW = ['pending', 'confirmed', 'processing', 'packed', 'shipped', 'delivered'];
+    S.OPEN_STATUSES = ['pending', 'confirmed', 'processing', 'packed', 'shipped'];
 
     S.orders = function () {
         var T = window.TrendaryoOrders;
@@ -302,19 +315,22 @@ S.deleteProduct = function (id) {
 
     S.orderKpis = function () {
         var list = S.orders();
-        var k = { total: list.length, revenue: 0, units: 0, open: 0, byStatus: {}, stuck: [] };
+        var k = { total: list.length, revenue: 0, units: 0, open: 0, paid: 0, byStatus: {}, stuck: [] };
         var i, j, cut = Date.now() - 3 * DAY;
         for (i = 0; i < list.length; i++) {
             var o = list[i];
             if (o.status !== 'cancelled' && o.status !== 'refunded') {
                 k.revenue += (o.total || 0);
+                k.paid++;
                 k.units += (o.items || []).reduce(function (s, it) { return s + (it.qty || 1); }, 0);
             }
             k.byStatus[o.status] = (k.byStatus[o.status] || 0) + 1;
-            if (S.STATUS_FLOW.indexOf(o.status) >= 0 && S.STATUS_FLOW.indexOf(o.status) < 3) k.open++;
+            if (S.OPEN_STATUSES.indexOf(o.status) >= 0) k.open++;
             if (o.status === 'processing' && new Date(o.date).getTime() < cut) k.stuck.push(o);
         }
-        k.aov = k.total ? k.revenue / Math.max(1, k.byStatus.delivered || k.total) : 0;
+        /* AOV = revenue / the orders that produced it. Dividing by delivered
+           (or total) made the number jump 5x after one delivery. */
+        k.aov = k.paid ? k.revenue / k.paid : 0;
         return k;
     };
 
@@ -362,35 +378,26 @@ S.deleteProduct = function (id) {
     /* ================= CUSTOMERS =================
        A ledger assembled from every real signal the storefront leaves:
        admin-added contacts, newsletter emails, signed-in account data and
-       order buyers. Demo contacts are seeded once, clearly labelled. */
+       order buyers. No demo contacts — the ledger starts empty. */
 
     function cKey(name, city) {
         return String(name || '').trim().toLowerCase() + '|' + String(city || '').trim().toLowerCase();
     }
 
-    var DEMO_CUSTOMERS = [
-        { name: 'Demo Customer', email: 'demo@trendaryo.com', city: 'Muscat', country: 'Oman', source: 'demo' },
-        { name: 'Sarah Al Harthy', email: 'sarah.h@example.com', city: 'Muscat', country: 'Oman', source: 'demo' },
-        { name: 'Marcus Tan', email: 'marcus.t@example.com', city: 'Singapore', country: 'Singapore', source: 'demo' },
-        { name: 'Priya Menon', email: 'priya.m@example.com', city: 'Dubai', country: 'UAE', source: 'demo' },
-        { name: 'Jonas Weber', email: 'j.weber@example.com', city: 'Berlin', country: 'Germany', source: 'demo' },
-        { name: 'Aisha Rahman', email: 'aisha.r@example.com', city: 'London', country: 'UK', source: 'demo' }
-    ];
+    /* Kept for structural compatibility: nothing is seeded any more, the
+       ledger only grows from real signals. */
+    var DEMO_CUSTOMERS = [];
 
     function ensureCustomerSeed() {
         var stored = read(K.customers, null);
         if (stored && stored.length) return;
-        var list = [], i;
-        for (i = 0; i < DEMO_CUSTOMERS.length; i++) {
-            var c = DEMO_CUSTOMERS[i];
-            list.push({ id: uid('cus'), name: c.name, email: c.email, city: c.city, country: c.country, source: c.source, createdAt: now(), note: 'Seeded sample - replace with real customers as orders arrive' });
-        }
-        write(K.customers, list);
+        if (!DEMO_CUSTOMERS.length) return;
+        write(K.customers, []);
     }
 
     S.customers = function () {
         ensureCustomerSeed();
-        var stored = read(K.customers, []);
+        var stored = read(K.customers, []).concat(read(K.manualCustomers, []));
         var list = [], byKey = {}, i, j;
         for (i = 0; i < stored.length; i++) {
             var c = { id: stored[i].id, name: stored[i].name || '', email: stored[i].email || '', city: stored[i].city || '', country: stored[i].country || '', note: stored[i].note || '', createdAt: stored[i].createdAt || null, sources: ['admin'], orders: 0, spend: 0, lastAt: null };
@@ -447,19 +454,36 @@ S.deleteProduct = function (id) {
     };
 
     S.addCustomer = function (c) {
-        var list = read(K.customers, []);
+        var list = read(K.manualCustomers, []);
         list.push({ id: uid('cus'), name: c.name || '', email: c.email || '', city: c.city || '', country: c.country || '', note: c.note || '', source: 'admin', createdAt: now() });
-        write(K.customers, list);
+        write(K.manualCustomers, list);
         S.log('customer.added', c.name || c.email || '');
     };
 
     S.removeCustomer = function (id) {
-        var list = read(K.customers, []);
-        var out = [], i;
-        for (i = 0; i < list.length; i++) if (String(list[i].id) !== String(id)) out.push(list[i]);
-        write(K.customers, out);
+        var manual = read(K.manualCustomers, []);
+        var kept = [], removedManual = false, i;
+        for (i = 0; i < manual.length; i++) {
+            if (String(manual[i].id) === String(id)) removedManual = true;
+            else kept.push(manual[i]);
+        }
+        if (removedManual) {
+            write(K.manualCustomers, kept);
+        } else {
+            /* Server-derived contact: remember the removal, or the next
+               hydration resurrects it. */
+            var mirror = read(K.customers, []);
+            var out = [];
+            for (i = 0; i < mirror.length; i++) if (String(mirror[i].id) !== String(id)) out.push(mirror[i]);
+            write(K.customers, out);
+            var tombs = read(K.customerTombs, []);
+            if (tombs.indexOf(String(id)) < 0) tombs.push(String(id));
+            write(K.customerTombs, tombs);
+        }
         S.log('customer.removed', String(id));
     };
+
+    S.customerTombstones = function () { return read(K.customerTombs, []); };
 
     S.customerOrders = function (name, city) {
         var k = cKey(name, city);

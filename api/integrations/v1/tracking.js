@@ -3,6 +3,8 @@ const { applyRateLimit } = require('../../_lib/security');
 const integrations = require('../../_lib/integrations');
 const { canTransition } = require('../../_lib/order-state');
 const { log: auditLog } = require('../../_lib/audit');
+const { sendShippingUpdate } = require('../../_lib/mail');
+const { FieldValue } = require('firebase-admin/firestore');
 
 /**
  * External service endpoint: push carrier + tracking to an order
@@ -40,7 +42,7 @@ module.exports = async function handler(req, res) {
       const snap = await db.collection('orders').doc(String(body.orderId).slice(0, 60)).get();
       if (snap.exists) doc = snap;
     } else if (body.orderNumber) {
-      const snap = await db.collection('orders').where('number', '==', String(body.orderNumber)).limit(1).get();
+      const snap = await db.collection('orders').where('orderNumber', '==', String(body.orderNumber)).limit(1).get();
       if (!snap.empty) doc = snap.docs[0];
     }
     if (!doc) return res.status(404).json({ error: { message: 'Order not found - use orderId (Trendaryo order id) or orderNumber' } });
@@ -55,8 +57,13 @@ module.exports = async function handler(req, res) {
     const wanted = current === 'shipped' && order.deliveredAt ? current : (body.status === 'delivered' && canTransition(current, 'delivered', 'system') ? 'delivered' : 'shipped');
     if (canTransition(current, wanted, 'system') && wanted !== current) {
       status = wanted;
-      if (status === 'shipped') await doc.ref.set({ status, shippedAt: now, updatedAt: now }, { merge: true });
-      else await doc.ref.set({ status, deliveredAt: now, updatedAt: now }, { merge: true });
+      const stamp = status === 'shipped'
+        ? { status, shippedAt: now, updatedAt: now }
+        : { status, deliveredAt: now, updatedAt: now };
+      /* Keep the order timeline and the customer informed, exactly like the
+         admin order endpoint does - a direct status write skipped both. */
+      stamp.statusHistory = FieldValue.arrayUnion({ status, at: now, by: 'integration:' + integration.appName });
+      await doc.ref.set(stamp, { merge: true });
     }
 
     const patch = {
@@ -68,6 +75,14 @@ module.exports = async function handler(req, res) {
     };
     if (trackingUrl) patch.trackingUrl = trackingUrl;
     await doc.ref.set(patch, { merge: true });
+
+    if (status === 'shipped' && current !== 'shipped') {
+      try {
+        await sendShippingUpdate({ id: doc.id, ...order, ...patch, status });
+      } catch (mailError) {
+        console.error('[integration:tracking] Shipping email failed:', mailError.message);
+      }
+    }
 
     auditLog(db, {
       actorUid: 'integration:' + integration.appName,

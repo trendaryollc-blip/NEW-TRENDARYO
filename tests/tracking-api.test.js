@@ -22,7 +22,7 @@ stubModule('api/_lib/audit.js', { log: (db, entry) => { auditCalls.push(entry.ac
 const handler = require('../api/integrations/v1/tracking');
 
 /* Order doc shipped from 'packed' (allowed for actor 'system'). */
-let orderData = { status: 'packed', total: 55, items: [], email: 'buyer@test.dev', number: '2007' };
+let orderData = { status: 'packed', total: 55, items: [], email: 'buyer@test.dev', orderNumber: '2007' };
 const updates = [];
 const ref = { set(patch) { updates.push(patch); return Promise.resolve(); } };
 
@@ -64,7 +64,7 @@ function makeDb() {
                             limit() {
                                 return {
                                     async get() {
-                                        const hit = orderData && (field === 'number' ? String(orderData.number) === String(value) : true);
+                                        const hit = orderData && (field === 'orderNumber' ? String(orderData.orderNumber) === String(value) : true);
                                         return { empty: !hit, docs: hit ? [{ id: 'ord1', ref, data: () => orderData }] : [] };
                                     },
                                 };
@@ -95,7 +95,7 @@ async function call(req) {
 }
 
 test('tracking: happy path ships the order with carrier + tracking number', async () => {
-    orderData = { status: 'packed', total: 55, items: [], email: 'buyer@test.dev', number: '2007' };
+    orderData = { status: 'packed', total: 55, items: [], email: 'buyer@test.dev', orderNumber: '2007' };
     const res = await call({
         method: 'POST',
         headers: { authorization: 'Bearer trd_track' },
@@ -112,7 +112,7 @@ test('tracking: happy path ships the order with carrier + tracking number', asyn
 });
 
 test('tracking: by orderNumber', async () => {
-    orderData = { status: 'processing', total: 55, items: [], number: '2007' };
+    orderData = { status: 'processing', total: 55, items: [], orderNumber: '2007' };
     const res = await call({
         method: 'POST',
         headers: { 'x-trendaryo-key': 'trd_track' },
@@ -124,7 +124,7 @@ test('tracking: by orderNumber', async () => {
 });
 
 test('tracking: validation and scope guards', async () => {
-    orderData = { status: 'packed', number: '2007' };
+    orderData = { status: 'packed', orderNumber: '2007' };
 
     let res = await call({ method: 'GET', headers: { authorization: 'Bearer trd_track' } });
     assert.strictEqual(res.statusCode, 405);
@@ -140,7 +140,7 @@ test('tracking: validation and scope guards', async () => {
 });
 
 test('tracking: never invalidates cancelled/refunded orders', async () => {
-    orderData = { status: 'cancelled', number: '2007' };
+    orderData = { status: 'cancelled', orderNumber: '2007' };
     const res = await call({
         method: 'POST',
         headers: { authorization: 'Bearer trd_track' },

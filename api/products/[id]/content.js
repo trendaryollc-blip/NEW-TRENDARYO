@@ -295,8 +295,14 @@ module.exports = async function handler(req, res) {
                 publishedAt: existing.publishedAt || null,
                 updatedBy: adminUser.email || adminUser.uid || 'admin'
             });
-            await faqsRef.set({ productId: id, items: cleanFaqs(body.faqs), updatedAt: now() });
-            await imagesRef.set({ productId: id, items: cleanImages(body.images), updatedAt: now() });
+            /* Only touch sub-collections the caller actually sent: a save
+               that omits images/faqs must not clear the ones already stored. */
+            if (Object.prototype.hasOwnProperty.call(body, 'faqs')) {
+                await faqsRef.set({ productId: id, items: cleanFaqs(body.faqs), updatedAt: now() });
+            }
+            if (Object.prototype.hasOwnProperty.call(body, 'images')) {
+                await imagesRef.set({ productId: id, items: cleanImages(body.images), updatedAt: now() });
+            }
             if (body.seo && Object.keys(body.seo).length) {
                 const prevSeo = (await seoRef.get()).data() || {};
                 await seoRef.set(Object.assign({}, prevSeo, cleanSeo(body.seo), { productId: id, updatedAt: now() }));

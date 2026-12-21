@@ -646,14 +646,33 @@
         const countdown = document.getElementById('announce-countdown');
         if (!msg) return;
 
-        /* Admin override: a saved announcement replaces the rotation */
+        /* Admin override: a saved announcement replaces the rotation.
+           localStorage is the instant path; the store setting arrives from
+           /api/config/public (config.js) so every visitor sees it too. */
+        let custom = false;
+        const applyCustom = (text) => {
+            if (!text) return false;
+            msg.textContent = text;
+            msg.style.opacity = '1';
+            if (countdown) countdown.style.display = 'none';
+            custom = true;
+            return true;
+        };
         let customMsg = null;
         try { customMsg = localStorage.getItem('trendaryo_announcement'); } catch (e) {}
-        if (customMsg) {
-            msg.textContent = customMsg;
-            if (countdown) countdown.style.display = 'none';
-            return;
-        }        const messages = [
+        if (!customMsg && window.TrendaryoConfig && window.TrendaryoConfig.announcement) {
+            customMsg = window.TrendaryoConfig.announcement;
+        }
+        if (applyCustom(customMsg)) return;
+
+        /* The public config may still be loading - adopt the announcement
+           when it lands instead of letting the rotation overwrite it. */
+        window.addEventListener('trendaryo:config', (e) => {
+            const ann = e && e.detail && e.detail.announcement;
+            if (ann) applyCustom(ann);
+        });
+
+        const messages = [
             'FREE TRACKED SHIPPING ON EVERY ORDER',
             'USE CODE WELCOME10 FOR 10% OFF YOUR FIRST ORDER',
             'NEW ARRIVALS — FRESH DROPS EVERY WEEK',
@@ -674,6 +693,7 @@
 
         // Rotate messages with a soft fade every 6s; keep the countdown visible on the promo message
         setInterval(() => {
+            if (custom) return;
             mi = (mi + 1) % messages.length;
             msg.style.opacity = '0';
             setTimeout(() => {

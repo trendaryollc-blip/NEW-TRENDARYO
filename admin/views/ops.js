@@ -96,7 +96,7 @@
             '</div>' +
 
             '<div class="panel"><div class="toolbar">' +
-                '<div class="search">' + A().icon('search', 14) + '<input id="orQ" type="text" placeholder="Search order id or customer..."></div>' +
+                '<div class="search">' + A().icon('search', 14) + '<input id="orQ" type="text" placeholder="Search order id, order number, customer or email..."></div>' +
                 '<div class="chip-row" id="orStatus">' + chipHtml + '</div>' +
                 '<span class="spacer"></span>' +
                 '<div class="subtabs"><button type="button" data-mode="table" class="is-active">Table</button><button type="button" data-mode="board">Board</button></div>' +
@@ -180,7 +180,9 @@
         var q = stO.q.trim().toLowerCase();
         for (i = 0; i < list.length; i++) {
             var o = list[i];
-            if (q && (String(o.id) + ' ' + ((o.shipping && o.shipping.name) || '')).toLowerCase().indexOf(q) < 0) continue;
+            var hay = String(o.id) + ' ' + String(o.orderNumber || '') + ' ' +
+                (((o.shipping || {}).name) || '') + ' ' + (((o.shipping || {}).email) || '');
+            if (q && hay.toLowerCase().indexOf(q) < 0) continue;
             /* Pseudo filters: risk holds (F6) and attention/SLA flags (F9). */
             if (stO.status === 'held') {
                 if (!(o.riskLevel === 'review' || o.riskLevel === 'disputed')) continue;
@@ -212,7 +214,7 @@
 
     function draw(root, ctx) {
         var S = ctx.S, App = ctx.App;
-        var body = root.querySelector('#orBody');
+        var body = App.fresh(root.querySelector('#orBody'));
         var list = filteredOrders(S);
 
         if (stO.mode === 'board') {
@@ -255,6 +257,19 @@
                         var stage = col.getAttribute('data-stage');
                         var o = S.order(oid);
                         if (!o || o.status === stage) return;
+                        /* Cancelling/refunding restocks and drops revenue - never
+                           from a stray drag without the same confirm the table uses. */
+                        if (stage === 'cancelled' || stage === 'refunded') {
+                            App.confirm({ title: 'Move ' + o.id + ' to ' + stage + '?', message: '<p class="t-body">This restocks the order and removes it from revenue. It cannot be undone from here.</p>', okText: 'Yes, ' + stage, danger: true }).then(function (ok) {
+                                if (!ok) return;
+                                if (moveOrder(S, App, o, stage)) {
+                                    App.toast(o.id + ' moved to ' + stage, 'ok', 'Orders');
+                                    app().badges();
+                                    draw(root, ctx);
+                                }
+                            });
+                            return;
+                        }
                         if (moveOrder(S, App, o, stage)) {
                             App.toast(o.id + ' moved to ' + stage, 'ok', 'Orders');
                             app().badges();
@@ -501,7 +516,7 @@
             list.push(c);
         }
         root.querySelector('#cuCount').textContent = list.length + ' of ' + all.length;
-        var el = root.querySelector('#cuTable');
+        var el = App.fresh(root.querySelector('#cuTable'));
         if (!list.length) {
             el.innerHTML = U.empty('users', 'No contacts match', 'Adjust the filters - or wait for the first order to land.');
             return;

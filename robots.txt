@@ -7,11 +7,7 @@ Sitemap: https://trendaryo.com/sitemap.xml
 
 # Block admin pages from indexing
 Disallow: /admin-login.html
-Disallow: /admin-dashboard.html
-Disallow: /admin-control-panel.html
-Disallow: /admin-products.html
-Disallow: /admin-orders.html
-Disallow: /admin-customers.html
+Disallow: /admin.html
 Disallow: /account-management.html
 Disallow: /advanced-analytics.html
 Disallow: /kpi-dashboard.html

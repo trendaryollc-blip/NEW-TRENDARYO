@@ -18,13 +18,16 @@ module.exports = async function handler(req, res) {
     const { db } = initFirebase();
     const now = new Date().toISOString();
 
+    /* Every scheduled post is due, whatever its pre-publish status: the
+       queue lets drafts sit in review_pending / ready_to_publish too, and
+       filtering on status:'draft' silently never published those. */
     const snap = await db.collection('blog')
-      .where('status', '==', 'draft')
+      .where('scheduledFor', '<=', now)
       .get();
 
     const due = snap.docs.filter((doc) => {
-      const when = doc.data().scheduledFor;
-      return when && when <= now;
+      const d = doc.data();
+      return d.scheduledFor && d.status !== 'published' && d.status !== 'archived';
     });
 
     const published = [];

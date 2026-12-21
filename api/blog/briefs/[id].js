@@ -81,24 +81,28 @@ module.exports = async function handler(req, res) {
             const current = snap.data();
             const b = req.body || {};
 
-            const patch = {
-                primaryKeyword: clean(b.primaryKeyword, 120),
-                secondaryKeywords: cleanList(b.secondaryKeywords, 15, 80),
-                longTailKeywords: cleanList(b.longTailKeywords, 20, 100),
-                searchIntent: clean(b.searchIntent, 40),
-                seoOpportunities: cleanList(b.seoOpportunities, 15, 300),
-                competitorTopics: cleanList(b.competitorTopics, 15, 300),
-                suggestedTitles: cleanList(b.suggestedTitles, 10, 140),
-                metaDescription: clean(b.metaDescription, 180),
-                recommendedSlug: clean(b.recommendedSlug, 100),
-                h1Suggestions: cleanSections(b.h1Suggestions, 8),
-                h2Suggestions: cleanSections(b.h2Suggestions, 16),
-                faqs: cleanFaqs(b.faqs),
-                internalLinkingIdeas: cleanList(b.internalLinkingIdeas, 15, 300),
-                contentOpportunities: cleanList(b.contentOpportunities, 15, 300),
-                blogType: clean(b.blogType, 40),
-                updatedAt: new Date().toISOString()
+            /* Partial update: only write the fields this request actually
+               sends. Rebuilding every field from an absent value blanked the
+               whole brief when the generator only marked it USED. */
+            const patch = { updatedAt: new Date().toISOString() };
+            const put = (key, value) => {
+                if (Object.prototype.hasOwnProperty.call(b, key)) patch[key] = value;
             };
+            put('primaryKeyword', clean(b.primaryKeyword, 120));
+            put('secondaryKeywords', cleanList(b.secondaryKeywords, 15, 80));
+            put('longTailKeywords', cleanList(b.longTailKeywords, 20, 100));
+            put('searchIntent', clean(b.searchIntent, 40));
+            put('seoOpportunities', cleanList(b.seoOpportunities, 15, 300));
+            put('competitorTopics', cleanList(b.competitorTopics, 15, 300));
+            put('suggestedTitles', cleanList(b.suggestedTitles, 10, 140));
+            put('metaDescription', clean(b.metaDescription, 180));
+            put('recommendedSlug', clean(b.recommendedSlug, 100));
+            put('h1Suggestions', cleanSections(b.h1Suggestions, 8));
+            put('h2Suggestions', cleanSections(b.h2Suggestions, 16));
+            put('faqs', cleanFaqs(b.faqs));
+            put('internalLinkingIdeas', cleanList(b.internalLinkingIdeas, 15, 300));
+            put('contentOpportunities', cleanList(b.contentOpportunities, 15, 300));
+            put('blogType', clean(b.blogType, 40));
             if (BRIEF_STATUSES.indexOf(b.status) >= 0) patch.status = b.status;
             if (b.productName !== undefined) patch.productName = clean(b.productName, 200);
             if (b.source !== undefined && b.source) {

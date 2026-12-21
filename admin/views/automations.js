@@ -226,6 +226,10 @@
     }
 
     function runAll(root, ctx) {
+        /* The header button is not re-rendered with the body, so it stayed
+           clickable while a run was in flight - double submits ran every
+           rule twice (and could double-submit supplier orders). */
+        if (st.runningAll) return;
         st.runningAll = true;
         draw(root, ctx);
         window.API.request('/automations', {

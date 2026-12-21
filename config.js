@@ -29,6 +29,7 @@ window.TrendaryoConfig = {
         window.TrendaryoConfig.stripe.mode = data.stripeMode || 'live';
       }
       if (data && data.currency) window.TrendaryoConfig.currency = data.currency;
+      if (data && typeof data.announcement === 'string') window.TrendaryoConfig.announcement = data.announcement;
       window.TrendaryoConfig._ready = true;
       window.dispatchEvent(new CustomEvent('trendaryo:config', { detail: window.TrendaryoConfig }));
     } catch (e) { /* keep sync fallback */ window.TrendaryoConfig._ready = true; }

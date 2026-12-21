@@ -75,11 +75,35 @@
     <script src="firebase-config.js"></script>
     <script>
     (function () {
-        /* Already signed in? straight to the deck. */
-        if (localStorage.getItem('adminToken') && localStorage.getItem('userRole') === 'admin') {
-            location.replace('admin.html');
-            return;
+        /* A stored flag pair alone is NOT a session: if the Firebase user or
+           the admin role is gone, jumping to admin.html bounces straight
+           back here forever. Verify first; clear the flags and show the
+           form when the session is dead. */
+        function dropStaleSession() {
+            ['adminToken', 'userRole', 'adminEmail', 'adminLoginTime'].forEach(function (k) {
+                localStorage.removeItem(k);
+            });
         }
+        (function checkExistingSession() {
+            if (!localStorage.getItem('adminToken') || localStorage.getItem('userRole') !== 'admin') return;
+            if (!window.firebase || !firebase.auth) { dropStaleSession(); return; }
+            initFirebase().then(function (fb) {
+                if (!fb || !fb.auth) { dropStaleSession(); return; }
+                fb.auth.onAuthStateChanged(function (user) {
+                    if (!user) { dropStaleSession(); return; }
+                    user.getIdToken(true).then(function (token) {
+                        return fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + token } });
+                    }).then(function (r) {
+                        if (!r.ok) throw new Error('not allowed');
+                        return r.json();
+                    }).then(function (body) {
+                        var me = body && body.data;
+                        if (me && me.role === 'admin' && me.status === 'active') location.replace('admin.html');
+                        else dropStaleSession();
+                    }).catch(dropStaleSession);
+                });
+            }).catch(dropStaleSession);
+        })();
 
         var eye = document.getElementById('lgEye');
         eye.addEventListener('click', function () {

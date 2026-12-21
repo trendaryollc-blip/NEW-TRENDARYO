@@ -54,10 +54,17 @@
     }
 
     function importProduct(root, p) {
+        /* A double click used to create two live products from one CJ item. */
+        st.importing = st.importing || {};
+        if (st.importing[p.pid]) return;
+        st.importing[p.pid] = true;
         window.API.request('/admin/supplier-products', { method: 'POST', body: { pid: p.pid, name: p.name, image: p.image, price: p.price, vid: p.vid, category: p.category, markup: st.markup } }).then(function () {
             app().toast('Imported: ' + p.name, 'ok', 'Suppliers');
+            if (window.TrendaryoAdminSync && window.TrendaryoAdminSync.reloadProducts) window.TrendaryoAdminSync.reloadProducts();
         }, function (err) {
             app().toast((err && err.message) || 'Import failed', 'danger', 'Suppliers');
+        }).then(function () {
+            delete st.importing[p.pid];
         });
     }
 

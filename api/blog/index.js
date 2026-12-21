@@ -94,8 +94,10 @@ module.exports = async function handler(req, res) {
       else posts.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
 
       const total = posts.length;
-      const p = parseInt(page);
-      const l = Math.min(parseInt(limit), 100);
+      const p = Math.max(1, parseInt(page) || 1);
+      /* Admin hydrates the studio with limit=500 - a 100 cap silently hid
+         every older post from the dashboard. */
+      const l = Math.max(1, Math.min(parseInt(limit) || 20, 500));
       const paginated = posts.slice((p - 1) * l, p * l);
 
       return res.status(200).json({

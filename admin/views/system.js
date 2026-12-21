@@ -103,6 +103,18 @@
                         '<button class="btn btn--sm" id="mkAnnClear" type="button">Reset to auto</button></div></div></div>' +
                 '</div>' +
 
+                '<div class="panel" style="margin-bottom:16px;"><div class="panel__head"><div><div class="panel__title">Promo codes</div><div class="panel__subtitle">Checkout validates these from the server - WELCOME10 only works once it exists here</div></div><div class="panel__actions"><button class="btn btn--sm" id="cpW10" type="button">Create WELCOME10 (10% off)</button></div></div>' +
+                    '<div class="panel__body"><div class="field-row">' +
+                        '<div class="field"><label class="field__label">Code</label><input class="input input--mono" id="cpCode" placeholder="WELCOME10"></div>' +
+                        '<div class="field"><label class="field__label">Type</label><select class="select" id="cpType"><option value="percent">Percent off</option><option value="fixed">Fixed amount off</option></select></div>' +
+                        '<div class="field"><label class="field__label">Value</label><input class="input input--mono" id="cpValue" type="number" min="0" step="0.01" placeholder="10"></div>' +
+                    '</div><div class="field-row mt-3">' +
+                        '<div class="field"><label class="field__label">Min subtotal</label><input class="input input--mono" id="cpMin" type="number" min="0" step="0.01" placeholder="0"></div>' +
+                        '<div class="field"><label class="field__label">Usage limit</label><input class="input input--mono" id="cpLimit" type="number" min="0" placeholder="unlimited"></div>' +
+                        '<div class="field"><label class="field__label">Expires</label><input class="input" id="cpExp" type="date"></div>' +
+                    '</div><div class="row mt-4"><button class="btn btn--primary btn--sm" id="cpAdd" type="button">' + A().icon('plus', 13) + 'Create coupon</button></div>' +
+                    '<div class="table-wrap mt-4" id="cpList"></div></div></div>' +
+
                 '<div class="panel"><div class="panel__head"><div><div class="panel__title">Content drafts</div><div class="panel__subtitle">AI writes, you approve - nothing publishes without you</div></div><div class="panel__actions">' +
                     '<button class="btn btn--ai btn--sm" id="mkNewBlog" type="button">' + A().icon('sparkles', 12) + 'Blog article</button>' +
                     '<button class="btn btn--ai btn--sm" id="mkNewEmail" type="button">' + A().icon('sparkles', 12) + 'Email campaign</button>' +
@@ -164,6 +176,80 @@
                 App.toast('Announcement reset to the rotating bar', 'ok', 'Marketing');
                 ctx.refresh();
             });
+
+            /* ── Promo codes ─────────────────────────────────────────────
+               The checkout resolves codes from Firestore, so the storefront's
+               advertised WELCOME10 must exist as a coupon document - this is
+               the only place that can create it. */
+            function drawCoupons() {
+                var el = root.querySelector('#cpList');
+                if (!window.API || !window.API.request) { el.innerHTML = '<div class="t-dim" style="padding:10px;">Coupons need the backend connection.</div>'; return; }
+                window.API.request('/admin/coupons').then(function (res) {
+                    var list = (res && res.data) || [];
+                    if (!list.length) { el.innerHTML = U.empty('gift', 'No promo codes yet', 'Create WELCOME10 with the button above.'); return; }
+                    var h = '<table class="table table--compact"><thead><tr><th>Code</th><th>Discount</th><th>Used</th><th>Status</th><th></th></tr></thead><tbody>';
+                    for (var i = 0; i < list.length; i++) {
+                        var c = list[i];
+                        var disc = c.type === 'fixed' ? U.money(c.value) : (c.value + '%');
+                        h += '<tr><td class="mono-id">' + U.esc(c.code) + '</td>' +
+                            '<td>' + U.esc(disc) + (c.minSubtotal ? ' <span class="fs-xs t-mute">min ' + U.money(c.minSubtotal) + '</span>' : '') + '</td>' +
+                            '<td class="fs-sm">' + (c.usedCount || 0) + (c.usageLimit ? ' / ' + c.usageLimit : '') + '</td>' +
+                            '<td>' + (c.active === false ? '<span class="badge badge--neutral">Paused</span>' : '<span class="badge badge--ok">Active</span>') +
+                            (c.expiresAt ? ' <span class="fs-xs t-mute">exp ' + App.date(c.expiresAt) + '</span>' : '') + '</td>' +
+                            '<td class="num"><button class="btn btn--sm" data-cptoggle="' + U.esc(c.code) + '" data-cpactive="' + (c.active === false ? '1' : '0') + '" type="button">' + (c.active === false ? 'Activate' : 'Pause') + '</button> ' +
+                            '<button class="btn btn--sm btn--danger" data-cpdel="' + U.esc(c.code) + '" type="button">Delete</button></td></tr>';
+                    }
+                    el.innerHTML = h + '</tbody></table>';
+                }, function (err) {
+                    el.innerHTML = '<div class="t-danger" style="padding:10px;">' + U.esc((err && err.message) || 'Could not load coupons') + '</div>';
+                });
+            }
+            function createCoupon(code, type, value, min, limit, exp) {
+                if (!code || !value) { App.toast('A code and a value above 0 are required', 'warn', 'Marketing'); return; }
+                window.API.request('/admin/coupons', {
+                    method: 'POST',
+                    body: { code: code, type: type, value: value, minSubtotal: min, usageLimit: limit, expiresAt: exp }
+                }).then(function () {
+                    App.toast('Coupon ' + code + ' created', 'ok', 'Marketing');
+                    drawCoupons();
+                }, function (err) {
+                    App.toast((err && err.message) || 'Could not create coupon', 'danger', 'Marketing');
+                });
+            }
+            root.querySelector('#cpW10').addEventListener('click', function () { createCoupon('WELCOME10', 'percent', 10, 0, null, null); });
+            root.querySelector('#cpAdd').addEventListener('click', function () {
+                var exp = root.querySelector('#cpExp').value;
+                createCoupon(
+                    root.querySelector('#cpCode').value.trim().toUpperCase(),
+                    root.querySelector('#cpType').value,
+                    parseFloat(root.querySelector('#cpValue').value) || 0,
+                    parseFloat(root.querySelector('#cpMin').value) || 0,
+                    parseInt(root.querySelector('#cpLimit').value, 10) || null,
+                    exp ? new Date(exp + 'T23:59:59').toISOString() : null
+                );
+            });
+            root.querySelector('#cpList').addEventListener('click', function (e) {
+                var del = e.target.closest('[data-cpdel]');
+                if (del) {
+                    var code = del.getAttribute('data-cpdel');
+                    App.confirm({ title: 'Delete coupon ' + code + '?', message: '<p class="t-body">Customers can no longer use it at checkout.</p>', okText: 'Delete', danger: true }).then(function (ok) {
+                        if (!ok) return;
+                        window.API.request('/admin/coupons?code=' + encodeURIComponent(code), { method: 'DELETE' }).then(function () {
+                            App.toast('Coupon deleted', 'ok', 'Marketing'); drawCoupons();
+                        }, function (err) { App.toast((err && err.message) || 'Delete failed', 'danger', 'Marketing'); });
+                    });
+                    return;
+                }
+                var tog = e.target.closest('[data-cptoggle]');
+                if (tog) {
+                    var c2 = tog.getAttribute('data-cptoggle');
+                    var makeActive = tog.getAttribute('data-cpactive') !== '1';
+                    window.API.request('/admin/coupons', { method: 'PATCH', body: { code: c2, active: makeActive } }).then(function () {
+                        App.toast('Coupon ' + (makeActive ? 'activated' : 'paused'), 'ok', 'Marketing'); drawCoupons();
+                    }, function (err) { App.toast((err && err.message) || 'Update failed', 'danger', 'Marketing'); });
+                }
+            });
+            drawCoupons();
 
             /* drafts table */
             function drawDrafts() {
@@ -544,7 +630,7 @@
 
                 '<div class="panel"><div class="panel__head"><div><div class="panel__title">Commerce</div></div></div><div class="panel__body">' +
                     '<div class="field-row"><div class="field"><label class="field__label">Low stock threshold</label><input class="input input--mono" id="stLow" type="number" min="0" value="' + s.lowStock + '"><div class="field__hint">Watchlists and badges key off this number.</div></div>' +
-                    '<div class="field"><label class="field__label">Display currency</label><select class="select" id="stCur"><option value="USD"' + (s.currency === 'USD' ? ' selected' : '') + '>USD</option><option value="EUR"' + (s.currency === 'EUR' ? ' selected' : '') + '>EUR</option><option value="GBP"' + (s.currency === 'GBP' ? ' selected' : '') + '>GBP</option></select><div class="field__hint">Display only - prices stay as listed.</div></div></div>' +
+                    '<div class="field"><label class="field__label">Store currency</label><select class="select" id="stCur"><option value="USD"' + (s.currency === 'USD' ? ' selected' : '') + '>USD</option><option value="EUR"' + (s.currency === 'EUR' ? ' selected' : '') + '>EUR</option><option value="GBP"' + (s.currency === 'GBP' ? ' selected' : '') + '>GBP</option></select><div class="field__hint">Used for listed prices AND the Stripe charge - amounts are not converted, only relabelled. Change it only if your prices are in that currency.</div></div></div>' +
                     '<div class="field-row mt-3"><div class="field"><label class="field__label">Tax by country (JSON)</label><textarea class="input input--mono" id="stTaxCountry" rows="2" placeholder="{&quot;CA&quot;:0.13,&quot;GB&quot;:0.2}">' + U.esc(JSON.stringify(s.taxRatesByCountry || {})) + '</textarea><div class="field__hint">Rates are decimals. US may use the legacy default.</div></div>' +
                     '<div class="field"><label class="field__label">Tax by region (JSON)</label><textarea class="input input--mono" id="stTaxRegion" rows="2" placeholder="{&quot;US-CA&quot;:0.0725,&quot;CA-ON&quot;:0.13}">' + U.esc(JSON.stringify(s.taxRatesByRegion || {})) + '</textarea><div class="field__hint">Region keys use COUNTRY-REGION; they override country rates.</div></div></div>' +
                     '<div class="field-row"><div class="field"><label class="field__label">Shipping by country (JSON)</label><textarea class="input input--mono" id="stShipCountry" rows="2" placeholder="{}">' + U.esc(JSON.stringify(s.shippingByCountry || {})) + '</textarea><div class="field__hint">Store runs free shipping (flat fee 0). Only add entries here if you need to charge a specific country.</div></div>' +
@@ -578,12 +664,13 @@
                 '<button class="btn btn--ai btn--sm" id="stAiTest" type="button">' + A().icon('wifi', 13) + 'Test connection</button><span class="fs-xs t-dim" id="stTestOut" style="flex:1 1 220px;min-width:0;line-height:1.5;"></span></div></div></div>' +
 
             '<div class="grid grid--split" style="margin-bottom:16px;">' +
-                '<div class="panel"><div class="panel__head"><div><div class="panel__title">Security</div><div class="panel__subtitle">Local admin gate - stored in this browser</div></div></div><div class="panel__body">' +
+                '<div class="panel"><div class="panel__head"><div><div class="panel__title">Security</div><div class="panel__subtitle">Your Firebase admin account</div></div></div><div class="panel__body">' +
                     '<div class="field"><label class="field__label">Admin email</label><input class="input" id="stEmail" value="' + U.esc(s.adminEmail || localStorage.getItem('adminEmail') || 'admin@trendaryo.com') + '"></div>' +
-                    '<div class="field-row"><div class="field"><label class="field__label">New password</label><input class="input" id="stPass" type="password" placeholder="min 6 characters"></div>' +
-                    '<div class="field"><label class="field__label">Confirm</label><input class="input" id="stPass2" type="password"></div></div>' +
+                    '<div class="field"><label class="field__label">Current password</label><input class="input" id="stPassCur" type="password" autocomplete="current-password" placeholder="needed to authorize the change"></div>' +
+                    '<div class="field-row"><div class="field"><label class="field__label">New password</label><input class="input" id="stPass" type="password" autocomplete="new-password" placeholder="min 6 characters"></div>' +
+                    '<div class="field"><label class="field__label">Confirm</label><input class="input" id="stPass2" type="password" autocomplete="new-password"></div></div>' +
                     '<div class="row mt-4"><button class="btn btn--primary btn--sm" id="stCredSave" type="button">' + A().icon('shieldCheck', 13) + 'Update credentials</button></div>' +
-                    '<div class="field__hint mt-3">Until changed, the login page accepts the default admin@trendaryo.com / admin123. This is a local demo-grade gate - for a public deployment, wire real auth.</div></div></div>' +
+                    '<div class="field__hint mt-3">Changes the real Firebase Auth password for the signed-in admin - it is what the sign-in page checks. The current password is required; the email can be changed here too.</div></div></div>' +
 
                 '<div class="panel"><div class="panel__head"><div><div class="panel__title">Maintenance bench</div><div class="panel__subtitle">Every destructive action asks twice</div></div></div><div class="panel__body">' +
                     '<div class="stack stack--sm">' +
@@ -723,7 +810,7 @@
                         taxRatesByCountry: JSON.parse(root.querySelector('#stTaxCountry').value || '{}'),
                         taxRatesByRegion: JSON.parse(root.querySelector('#stTaxRegion').value || '{}'),
                         shippingByCountry: JSON.parse(root.querySelector('#stShipCountry').value || '{}'),
-                        codCountries: JSON.parse(root.querySelector('#stCodCountries').value || '[]')
+                        codCountries: root.querySelector('#stCodCountries').value.trim() ? JSON.parse(root.querySelector('#stCodCountries').value) : null
                     };
                     if (commerceSettings.codCountries !== null && !Array.isArray(commerceSettings.codCountries)) throw new Error('COD countries must be null or a JSON array.');
                     ['taxRatesByCountry', 'taxRatesByRegion', 'shippingByCountry'].forEach(function (key) {
@@ -789,17 +876,39 @@
 
             root.querySelector('#stCredSave').addEventListener('click', function () {
                 var email = root.querySelector('#stEmail').value.trim();
+                var cur = root.querySelector('#stPassCur').value;
                 var p1 = root.querySelector('#stPass').value;
                 var p2 = root.querySelector('#stPass2').value;
                 if (!email || email.indexOf('@') < 0) { App.toast('Enter a valid admin email', 'warn', 'Security'); return; }
-                if (p1 && p1.length < 6) { App.toast('Password needs at least 6 characters', 'warn', 'Security'); return; }
-                if (p1 && p1 !== p2) { App.toast('Passwords do not match', 'warn', 'Security'); return; }
-                if (!p1) { App.toast('Enter a new password to update credentials', 'warn', 'Security'); return; }
-                S.write(S.K.creds, { email: email, pass: p1, updatedAt: S.now() });
-                S.log('credentials.updated', email);
-                App.toast('Credentials updated - the login page accepts them now', 'ok', 'Security');
-                root.querySelector('#stPass').value = '';
-                root.querySelector('#stPass2').value = '';
+                if (!cur) { App.toast('Enter your current password to authorize the change', 'warn', 'Security'); return; }
+                if (!p1) { App.toast('Enter a new password', 'warn', 'Security'); return; }
+                if (p1.length < 6) { App.toast('Password needs at least 6 characters', 'warn', 'Security'); return; }
+                if (p1 !== p2) { App.toast('Passwords do not match', 'warn', 'Security'); return; }
+
+                var auth = (typeof firebase !== 'undefined' && firebase.auth) ? firebase.auth() : null;
+                var user = auth && auth.currentUser;
+                if (!user) { App.toast('Your session expired - sign in again first', 'warn', 'Security'); return; }
+
+                var btn = this;
+                btn.disabled = true;
+                /* Re-authenticate with the CURRENT email, then update the real
+                   Firebase credentials. Writing a local key did nothing before. */
+                var cred = firebase.auth.EmailAuthProvider.credential(user.email, cur);
+                user.reauthenticateWithCredential(cred).then(function () {
+                    var chain = Promise.resolve();
+                    if (email.toLowerCase() !== String(user.email || '').toLowerCase()) {
+                        chain = chain.then(function () { return user.updateEmail(email); });
+                    }
+                    return chain.then(function () { return user.updatePassword(p1); });
+                }).then(function () {
+                    S.log('credentials.updated', email);
+                    App.toast('Admin credentials updated - use them at the next sign-in', 'ok', 'Security');
+                    root.querySelector('#stPassCur').value = '';
+                    root.querySelector('#stPass').value = '';
+                    root.querySelector('#stPass2').value = '';
+                }).catch(function (err) {
+                    App.toast((err && err.message) || 'Could not update credentials', 'danger', 'Security');
+                }).then(function () { btn.disabled = false; });
             });
 
             root.querySelector('#stBackup').addEventListener('click', function () {

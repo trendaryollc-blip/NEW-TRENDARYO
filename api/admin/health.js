@@ -15,7 +15,9 @@ module.exports = async function handler(req, res) {
     if (!adminUser) return;
 
     const { db } = initFirebase();
-    const staleMinutes = 90;
+    /* Crons run once a day (vercel.json), so a 90-minute staleness window
+       marked every probe stale for most of the day and the panel cried wolf. */
+    const staleMinutes = 26 * 60;
     const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
 
     const probes = (await readAll(db)).map((p) => ({
@@ -35,27 +37,30 @@ module.exports = async function handler(req, res) {
     let api5xx = 0;
     let cjFailures = 0;
     let quota = { orders: 0, limit: 50000, usage: 0, status: 'unknown' };
-    try {
-      const [a, w, o, ae, cj, q] = await Promise.all([
-        db.collection('automation_alerts').where('resolved', '==', false).limit(100).get(),
-        db.collection('stripe_events').where('status', '==', 'failed').limit(100).get(),
-        db.collection('orders').where('needsAttention', '==', true).limit(100).get(),
-        db.collection('api_errors').where('statusCode', '>=', 500).where('at', '>=', new Date(dayAgo).toISOString()).limit(100).get(),
-        db.collection('cj_failures').where('at', '>=', new Date(dayAgo).toISOString()).limit(100).get(),
-        checkFirestoreQuota(db),
-      ]);
-      openAlerts = a.size;
+    /* Each source settles on its own: one missing index used to reject the
+       Promise.all and leave every count at zero (a false all-clear). */
+    const readCount = async (fn) => {
+      try { return await fn(); } catch (e) { console.error('[admin/health:count]', e.message); return null; }
+    };
+    const [a, w, o, ae, cj, q] = await Promise.all([
+      readCount(() => db.collection('automation_alerts').where('resolved', '==', false).limit(100).get()),
+      readCount(() => db.collection('stripe_events').where('status', '==', 'failed').limit(100).get()),
+      readCount(() => db.collection('orders').where('needsAttention', '==', true).limit(100).get()),
+      readCount(() => db.collection('api_errors').where('statusCode', '>=', 500).where('at', '>=', new Date(dayAgo).toISOString()).limit(100).get()),
+      readCount(() => db.collection('cj_failures').where('at', '>=', new Date(dayAgo).toISOString()).limit(100).get()),
+      readCount(() => checkFirestoreQuota(db)),
+    ]);
+    if (a) openAlerts = a.size;
+    if (w) {
       failedWebhooks = w.docs.filter((d) => {
         const at = d.data().receivedAt ? new Date(d.data().receivedAt).getTime() : 0;
         return !at || at >= dayAgo;
       }).length;
-      attentionOrders = o.size;
-      api5xx = ae.size;
-      cjFailures = cj.size;
-      quota = q;
-    } catch (e) {
-      console.error('[admin/health:counts]', e.message);
     }
+    if (o) attentionOrders = o.size;
+    if (ae) api5xx = ae.size;
+    if (cj) cjFailures = cj.size;
+    if (q) quota = q;
 
     const overall = probes.some((p) => p.state === 'error' || p.state === 'missing')
       ? 'error'

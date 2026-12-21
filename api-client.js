@@ -124,8 +124,17 @@ class APIClient {
             localStorage.removeItem('user');
             localStorage.removeItem('auth_token');
             setTimeout(() => {
-              var onAuthPage = /\/(login|register|admin-login|forgot-password|reset-password|email-verify)\.html$/.test(window.location.pathname);
-              if (onAuthPage) { window.location.href = '/login.html'; return; }
+              /* Admin pages belong to the admin sign-in, never the shopper
+                 login: sending an admin there is how the old redirect loop
+                 started. Auth pages stay put so their form can be used. */
+              const isAdminPage = /\/(admin|admin-login)\.html$/.test(window.location.pathname);
+              if (isAdminPage) {
+                ['adminToken', 'userRole', 'adminEmail', 'adminLoginTime'].forEach(k => localStorage.removeItem(k));
+                if (!/\/admin-login\.html$/.test(window.location.pathname)) window.location.href = '/admin-login.html';
+                return;
+              }
+              var onAuthPage = /\/(login|register|forgot-password|reset-password|email-verify)\.html$/.test(window.location.pathname);
+              if (onAuthPage) return;
               var back = window.location.pathname + window.location.search;
               window.location.href = '/login.html?redirect=' + encodeURIComponent(back);
             }, 1500);

@@ -206,7 +206,7 @@
         var S = ctx.S, App = ctx.App;
         var list = filtered(S);
         root.querySelector('#prCount').textContent = list.length + ' of ' + S.products().length;
-        var el = root.querySelector('#prTable');
+        var el = App.fresh(root.querySelector('#prTable'));
         if (!list.length) {
             el.innerHTML = U.empty('search', 'Nothing matches these filters', 'Clear the search or pick a different category.');
             updateBulkBar(root, ctx);
@@ -886,7 +886,7 @@
 
             function Set2(arr) { var m = {}; var n = 0; for (var i = 0; i < arr.length; i++) { var v2 = String(rName(arr[i])).toLowerCase(); if (!m[v2]) { m[v2] = 1; n++; } } return { size: n }; }
 
-            var el = root.querySelector('#rvTable');
+            var el = App.fresh(root.querySelector('#rvTable'));
             if (!list.length) {
                 el.innerHTML = U.empty('star', 'No reviews yet', 'Reviews appear the moment customers post them on product pages. Seed a few samples to see the workflow.');
             } else {

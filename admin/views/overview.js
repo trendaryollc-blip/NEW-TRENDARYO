@@ -325,8 +325,8 @@
     };
 
     function statusSegments(k) {
-        var keys = ['processing', 'packed', 'shipped', 'delivered', 'cancelled', 'refunded'];
-        var labels = { processing: 'Processing', packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', refunded: 'Refunded' };
+        var keys = ['pending', 'confirmed', 'processing', 'packed', 'shipped', 'delivered', 'cancelled', 'refunded'];
+        var labels = { pending: 'Pending', confirmed: 'Confirmed', processing: 'Processing', packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', refunded: 'Refunded' };
         var out = [];
         for (var i = 0; i < keys.length; i++) {
             var n = k.byStatus[keys[i]] || 0;

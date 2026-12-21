@@ -230,11 +230,19 @@
                   '<button class="btn btn--primary" id="hkSave" type="button">' + A().icon('save', 14) + 'Save webhook</button>',
             onMount: function (root2) {
                 root2.querySelector('#hkSave').addEventListener('click', function () {
+                    var url = root2.querySelector('#hkUrl').value.trim();
+                    /* The server silently stores '' for anything that is not a
+                       valid https URL (and clears the signing secret) - refuse
+                       it here instead of toasting success. */
+                    if (url && !/^https:\/\/[^\s]+$/i.test(url)) {
+                        app().toast('Webhook URL must start with https://', 'warn', 'Integrations');
+                        return;
+                    }
                     window.API.request('/admin/integrations/' + encodeURIComponent(row.id), {
                         method: 'PATCH',
-                        body: { webhookUrl: root2.querySelector('#hkUrl').value }
+                        body: { webhookUrl: url }
                     }).then(function () {
-                        app().toast('Webhook saved', 'ok', 'Integrations');
+                        app().toast(url ? 'Webhook saved' : 'Webhook removed', 'ok', 'Integrations');
                         app().drawer.close();
                         load(null, ctx);
                     }, function (err) { app().toast((err && err.message) || 'Save failed', 'danger', 'Integrations'); });

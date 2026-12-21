@@ -31,10 +31,25 @@
 
     /* ================= AUTH GATE ================= */
 
+    /* One place that ends an admin session: a stale adminToken/userRole pair
+       used to bounce admin.html <-> admin-login.html forever (each page
+       trusted the flags the other was about to invalidate). Clearing them
+       before every redirect breaks the loop and lands on the sign-in form. */
+    function clearAdminSession() {
+        var keys = ['adminToken', 'userRole', 'adminEmail', 'adminLoginTime'];
+        for (var i = 0; i < keys.length; i++) {
+            try { localStorage.removeItem(keys[i]); } catch (e) { /* storage blocked */ }
+        }
+    }
+    function leaveToLogin() {
+        clearAdminSession();
+        location.replace('admin-login.html');
+    }
+
     function verifyAdmin() {
         return new Promise(function (resolve) {
             function check(user) {
-                if (!user) { location.replace('admin-login.html'); return resolve(false); }
+                if (!user) { leaveToLogin(); return resolve(false); }
                 user.getIdToken(true).then(function (token) {
                     return fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + token } });
                 }).then(function (r) {
@@ -43,14 +58,14 @@
                 }).then(function (body) {
                     var me = body && body.data;
                     if (!me || me.role !== 'admin' || me.status !== 'active') {
-                        location.replace('admin-login.html');
+                        leaveToLogin();
                         return resolve(false);
                     }
                     localStorage.setItem('adminEmail', me.email || '');
                     window.__adminMe = me;
                     resolve(true);
                 }).catch(function () {
-                    location.replace('admin-login.html');
+                    leaveToLogin();
                     resolve(false);
                 });
             }
@@ -59,13 +74,13 @@
             (function waitFirebase() {
                 if (typeof firebase !== 'undefined' && firebase.auth) {
                     initFirebase().then(function (h) {
-                        if (!h || !h.auth) { location.replace('admin-login.html'); return resolve(false); }
+                        if (!h || !h.auth) { leaveToLogin(); return resolve(false); }
                         h.auth.onAuthStateChanged(check);
-                    }).catch(function () { location.replace('admin-login.html'); resolve(false); });
+                    }).catch(function () { leaveToLogin(); resolve(false); });
                 } else if (attempts++ < 80) {
                     setTimeout(waitFirebase, 150);
                 } else {
-                    location.replace('admin-login.html');
+                    leaveToLogin();
                     resolve(false);
                 }
             })();
@@ -90,14 +105,21 @@
             rating: Number(p.rating) || 0,
             reviews: Number(p.reviewCount) || 0,
             image: p.image || (p.images && p.images[0]) || 'assets/placeholder.jpg',
+            images: Array.isArray(p.images) ? p.images : [],
             category: p.category || '',
             brand: p.brand || '',
+            tags: Array.isArray(p.tags) ? p.tags : [],
+            variants: Array.isArray(p.variants) ? p.variants : [],
+            supplierId: p.supplierId || null,
+            slug: p.slug || '',
+            status: p.status || '',
             stock: p.stock,
             sku: p.sku || '',
             specs: specs,
             features: p.features || [],
             seo: p.seo || null,
-            hidden: p.status === 'draft',
+            hidden: p.status ? p.status !== 'active' : false,
+            createdAt: p.createdAt || null,
             costPrice: p.costPrice != null ? Number(p.costPrice) : null,
             reorderPoint: p.reorderPoint != null ? Number(p.reorderPoint) : null,
             leadTimeDays: p.leadTimeDays != null ? Number(p.leadTimeDays) : null,
@@ -208,38 +230,61 @@
 
         var jobs = {};
 
+        var failed = function (e) { return { __failed: true, error: e }; };
         jobs.products = api().getProducts(1, 500, { status: 'all' });
         jobs.orders = getJSON('/admin/orders?limit=500');
         jobs.users = getJSON('/admin/users?limit=500');
         jobs.settings = getJSON('/settings');
         jobs.newsletter = getJSON('/newsletter');
-        jobs.reviews = api().request('/reviews').catch(function () { return { data: [] }; });
+        jobs.reviews = api().request('/reviews');
         /* Drafts and published posts both live in the studio queue. */
-        jobs.blog = getJSON('/blog?status=all&limit=500').catch(function () { return { data: [] }; });
+        jobs.blog = getJSON('/blog?status=all&limit=500');
 
         return Promise.all([
-            jobs.products.catch(function () { return { data: [] }; }),
-            jobs.orders.catch(function () { return { data: [], pagination: {} }; }),
-            jobs.users.catch(function () { return { data: [] }; }),
-            jobs.settings.catch(function () { return { data: null }; }),
-            jobs.newsletter.catch(function () { return { data: [] }; }),
-            jobs.reviews.catch(function () { return { data: [] }; }),
-            jobs.blog.catch(function () { return { data: [] }; })
+            jobs.products.catch(failed),
+            jobs.orders.catch(failed),
+            jobs.users.catch(failed),
+            jobs.settings.catch(failed),
+            jobs.newsletter.catch(failed),
+            jobs.reviews.catch(failed),
+            jobs.blog.catch(failed)
         ]).then(function (results) {
-            var products = (results[0].data || []).map(mapProductToCatalog);
-            var orders = (results[1].data || []).map(mapOrderToAdmin);
-            var users = (results[2].data || []).map(mapUserToCustomer);
-            var settings = results[3].data || null;
-            var newsletter = (results[4].data || []).map(function (n) { return (n.email || '').toLowerCase(); });
-            var reviews = (results[5].data || []).map(mapReviewToAdmin);
-            var posts = results[6].data || [];
+            /* A failed request must never be written as empty data: that
+               wiped the product override layer, customers, orders and blog
+               cache and made the dashboard report zeros. Keep what is
+               stored and tell the admin which sources are stale. */
+            var down = [];
+            var take = function (res, label) {
+                if (res && res.__failed) { down.push(label); return null; }
+                return res || {};
+            };
 
-            refreshProductCache(products);
-            lsSet('trendaryo_orders', orders);
-            lsSet('trendaryo_admin_customers', users);
-            lsSet('trendaryo_newsletter', newsletter);
-            lsSet('trendaryo_reviews', reviews);
-            lsSet('trendaryo_admin_blog', posts);
+            var rProducts = take(results[0], 'products');
+            if (rProducts) refreshProductCache((rProducts.data || []).map(mapProductToCatalog));
+
+            var rOrders = take(results[1], 'orders');
+            if (rOrders) lsSet('trendaryo_orders', (rOrders.data || []).map(mapOrderToAdmin));
+
+            var rUsers = take(results[2], 'customers');
+            if (rUsers) {
+                var tombs = window.TrendaryoAdminStore ? window.TrendaryoAdminStore.customerTombstones() : [];
+                var users = (rUsers.data || []).map(mapUserToCustomer).filter(function (u) {
+                    return tombs.indexOf(String(u.id)) < 0;
+                });
+                lsSet('trendaryo_admin_customers', users);
+            }
+
+            var rNews = take(results[4], 'newsletter');
+            if (rNews) lsSet('trendaryo_newsletter', (rNews.data || []).map(function (n) { return (n.email || '').toLowerCase(); }));
+
+            var rReviews = take(results[5], 'reviews');
+            if (rReviews) lsSet('trendaryo_reviews', (rReviews.data || []).map(mapReviewToAdmin));
+
+            var rBlog = take(results[6], 'blog');
+            if (rBlog) lsSet('trendaryo_admin_blog', rBlog.data || []);
+
+            var settingsRes = take(results[3], 'settings');
+            var settings = settingsRes ? (settingsRes.data || null) : null;
 
             if (settings) {
                 var S = window.TrendaryoAdminStore;
@@ -269,7 +314,10 @@
                 lsSet('trendaryo_admin_log', log);
             }
 
-            console.log('Trendaryo admin: backend data loaded (' + products.length + ' products, ' + orders.length + ' orders)');
+            console.log('Trendaryo admin: backend data loaded' + (down.length ? ' (unavailable: ' + down.join(', ') + ')' : ''));
+            if (down.length && App && App.toast) {
+                App.toast('Could not reach ' + down.join(', ') + ' - showing the last saved data. Reload to retry.', 'warn', 'Backend');
+            }
         });
     }
 
@@ -281,7 +329,14 @@
         S.__hooked = true;
 
         function notify(err) {
-            if (err) console.warn('Trendaryo admin sync:', err.message || err);
+            if (!err) return;
+            console.warn('Trendaryo admin sync:', err.message || err);
+            /* A rejected write used to vanish in the console while the view
+               toasted success - make it visible. */
+            var App2 = window.TrendaryoAdminApp;
+            if (App2 && App2.toast) {
+                App2.toast((err && err.message) || 'Server write failed - the change is local only', 'danger', 'Sync failed');
+            }
         }
 
         function productPayload(patch) {
@@ -357,12 +412,10 @@
             if (api()) api().deleteProduct(String(id)).catch(notify);
         };
 
-        var origSetStock = S.setStock;
-        S.setStock = function (id, n) {
-            var res = origSetStock.call(S, id, n);
-            if (api()) api().updateProduct(String(id), { stock: Math.max(0, parseInt(n, 10) || 0) }).catch(notify);
-            return res;
-        };
+        /* NOTE: no setStock hook here - the store's setStock() calls
+           saveProduct(), which is already wrapped above. A second wrapper
+           sent the same stock change twice; the server's read-then-write
+           delta could then be applied twice under concurrency. */
 
         var origResetProducts = S.resetProducts;
         S.resetProducts = function () {
@@ -385,6 +438,17 @@
         /* Views need this after server-side actions (risk release, refunds). */
         window.TrendaryoAdminSync = window.TrendaryoAdminSync || {};
         window.TrendaryoAdminSync.reloadOrders = reloadOrders;
+
+        /* Supplier imports land in Firestore outside this tab - pull the
+           catalogue back so the new products actually appear. */
+        function reloadProducts() {
+            if (!api()) return;
+            api().getProducts(1, 500, { status: 'all' }).then(function (r) {
+                refreshProductCache((r.data || []).map(mapProductToCatalog));
+                if (App && App.route) App.route();
+            }).catch(notify);
+        }
+        window.TrendaryoAdminSync.reloadProducts = reloadProducts;
 
         var origSetOrderStatus = S.setOrderStatus;
         S.setOrderStatus = function (id, status, note) {
@@ -540,8 +604,7 @@
         };
         App.logout = function () {
             try { if (firebase.auth) firebase.auth().signOut(); } catch (e) { /* ignore */ }
-            var keys = ['adminToken', 'userRole', 'adminEmail', 'adminLoginTime'];
-            for (var i = 0; i < keys.length; i++) localStorage.removeItem(keys[i]);
+            clearAdminSession();
             location.replace('admin-login.html');
         };
     }

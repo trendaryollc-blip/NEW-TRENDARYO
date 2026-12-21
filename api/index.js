@@ -28,6 +28,7 @@ const ROUTES = {
   '/payments/cancel-intent': require('./payments/cancel-intent'),
   '/payments/refund': require('./payments/refund'),
   '/coupons/validate': require('./coupons/validate'),
+  '/admin/coupons': require('./admin/coupons'),
   '/reviews': require('./reviews/index'),
   '/reviews/:id': require('./reviews/[id]'),
   '/users/profile': require('./users/profile'),

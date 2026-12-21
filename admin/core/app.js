@@ -32,6 +32,17 @@
         };
     };
 
+    /* Replace a container with a clean clone of itself. Re-rendering a
+       container's innerHTML does NOT drop listeners bound to the container,
+       so repeated draws (filters, searches, post-save refreshes) used to
+       stack handlers and run every action N times. */
+    App.fresh = function (el) {
+        if (!el || !el.parentNode) return el;
+        var clean = el.cloneNode(false);
+        el.parentNode.replaceChild(clean, el);
+        return clean;
+    };
+
     App.money = function (v) {
         var cur = 'USD';
         try { cur = (st().settings().currency) || 'USD'; } catch (e) {}
@@ -466,7 +477,15 @@
             else items[i].classList.remove('is-active');
         }
         App.drawer.close();
-        root.innerHTML = '';
+        /* Views attach listeners to this root (and to rows inside it) and the
+           shell has no unmount hook, so re-using one node stacked handlers:
+           one click ran an action once per past render (double AI runs, an
+           order advancing several stages, stale handlers writing to the
+           wrong product). Swapping in a clean clone drops every listener
+           with the old tree. */
+        var fresh = root.cloneNode(false);
+        root.parentNode.replaceChild(fresh, root);
+        root = fresh;
         try {
             v.render(root, App.ctx());
         } catch (err) {
@@ -484,6 +503,9 @@
         var t = localStorage.getItem('adminToken');
         var r = localStorage.getItem('userRole');
         if (!t || r !== 'admin') {
+            /* Stale flags must not survive the redirect, or admin-login.html
+               sends us straight back here (endless loop). */
+            ['adminToken', 'userRole', 'adminEmail', 'adminLoginTime'].forEach(function (k) { localStorage.removeItem(k); });
             location.replace('admin-login.html');
             return false;
         }

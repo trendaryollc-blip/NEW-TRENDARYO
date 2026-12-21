@@ -541,7 +541,7 @@
                 body += '<tr>' +
                     '<td><div class="table__primary t-truncate">' + U.esc(list[i].title) + '</div><div class="table__secondary">/' + U.esc(list[i].slug) + '</div></td>' +
                     '<td class="fs-sm">' + new Date(list[i].scheduledFor).toLocaleString() + '</td>' +
-                    '<td><span class="badge badge--warn">' + App.ago(list[i].scheduledFor) + '</span></td>' +
+                    '<td><span class="badge badge--warn">' + A().ago(list[i].scheduledFor) + '</span></td>' +
                     '<td class="num"><button class="btn btn--sm" type="button" data-now="' + U.esc(list[i].id) + '">Publish now</button> ' +
                     '<button class="btn btn--sm" type="button" data-clear="' + U.esc(list[i].id) + '">Unschedule</button></td>' +
                     '</tr>';
@@ -690,10 +690,17 @@
                         featured: q('#edFeat').checked,
                         scheduledFor: (q('#edStatus').value !== 'published' && sched) ? new Date(sched).toISOString() : null,
                         seo: {
+                            /* Merge, never replace: faqs/schema/internalLinks/
+                               blogType are generated elsewhere and were wiped
+                               by a plain save. */
                             metaTitle: q('#edMt').value.trim(),
                             metaDescription: q('#edMd').value.trim(),
                             keywords: q('#edKw').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),
-                            ogImage: (seo.ogImage || '')
+                            ogImage: (seo.ogImage || ''),
+                            faqs: seo.faqs || [],
+                            schema: seo.schema || null,
+                            internalLinks: seo.internalLinks || [],
+                            blogType: seo.blogType || ''
                         },
                         relatedProductIds: related.slice()
                     };

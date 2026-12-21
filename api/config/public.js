@@ -35,6 +35,7 @@ module.exports = async function handler(req, res) {
     data.maintenanceMessage = typeof s.maintenanceMessage === 'string' ? s.maintenanceMessage : '';
     data.storeName = s.storeName || data.storeName;
     data.currency = s.currency || data.currency;
+    data.announcement = typeof s.announcement === 'string' ? s.announcement : '';
   } catch (e) {
     console.error('[config:public] settings read failed:', e.message);
   }

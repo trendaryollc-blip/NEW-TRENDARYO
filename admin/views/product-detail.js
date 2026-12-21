@@ -421,10 +421,21 @@
                 },
                 applyText: 'Save image SEO',
                 onApply: function () {
+                    /* The AI returns per-image copy (alt/caption/...), not the
+                       image urls - zip the copy back onto the product's real
+                       urls or the server drops every entry and empties the
+                       saved set. */
+                    var urls = c.images || [];
+                    var images = (res.data.images || []).map(function (img, i) {
+                        var out = {};
+                        for (var k in img) out[k] = img[k];
+                        if (!out.url) out.url = urls[i] || '';
+                        return out;
+                    }).filter(function (img) { return /^https?:\/\//i.test(img.url || ''); });
                     saveDraft(ctx, p, {
                         sections: d.sections || {},
                         faqs: d.faqs || [],
-                        images: res.data.images,
+                        images: images,
                         seo: draftSeo(d)
                     }, 'Image SEO saved');
                 },
