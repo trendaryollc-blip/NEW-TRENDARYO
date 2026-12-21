@@ -116,6 +116,12 @@
             st.loading = false;
             st.loadingMore = false;
             st.loaded = true;
+            /* A background refresh must not replace a good list with an
+               error page - keep what is on screen and say so. */
+            if (opts.silent) {
+                app().toast((err && err.message) || 'Could not refresh the inbox', 'warn', 'Inbox');
+                return;
+            }
             st.error = (err && err.message) || 'Could not reach the server';
             draw(root, ctx);
         });
@@ -153,6 +159,7 @@
             var email = res && res.email;
             var msg = email && email.ok ? 'Reply sent to the customer'
                 : email && email.skipped ? 'Reply saved - email skipped (no mail provider configured)'
+                : email ? 'Reply saved - email delivery failed, check the mail provider'
                 : 'Reply saved on the message';
             app().toast(msg, email && email.ok ? 'ok' : 'info', 'Inbox');
             draw(root, ctx);

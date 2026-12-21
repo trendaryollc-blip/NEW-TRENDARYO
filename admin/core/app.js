@@ -660,7 +660,11 @@
        other until a reload. Storage events fire only in the other tabs, so
        re-routing here never loops. */
     var onStorageChange = App.debounce(function () {
-        if (App.current) App.route();
+        if (!App.current) return;
+        /* Never yank an open editor from under the admin - the next route
+           change picks the new data up anyway. */
+        if (App.drawer.isOpen()) return;
+        App.route();
     }, 400);
     window.addEventListener('storage', function (e) {
         if (!e.key || e.key.indexOf('trendaryo_') !== 0) return;
