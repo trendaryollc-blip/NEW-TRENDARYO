@@ -102,19 +102,92 @@ async function call(db, path, opts = {}, supplier) {
   }
 }
 
+function stripHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 async function searchProducts(db, q, { page = 1, size = 20 } = {}, supplier) {
-  const data = await call(db, '/product/list', { query: { productNameEn: q, pageNum: page, pageSize: size } }, supplier);
-  const list = (data && data.list) || [];
+  /* /product/list is deprecated - listV2 is the current search endpoint.
+     Fall back to the old one if a store's account cannot use V2 yet. */
+  try {
+    const data = await call(db, '/product/listV2', { query: { keyWord: q, page, size } }, supplier);
+    const content = (data && data.content) || [];
+    const products = [];
+    content.forEach((group) => {
+      ((group && group.productList) || []).forEach((p) => {
+        products.push({
+          pid: p.id,
+          name: p.nameEn,
+          image: p.bigImage,
+          price: parseFloat(p.sellPrice) || 0,
+          category: p.threeCategoryName || '',
+          vid: null,
+          inventory: p.warehouseInventoryNum != null ? Number(p.warehouseInventoryNum) : null,
+        });
+      });
+    });
+    return { total: data && data.totalRecords, products };
+  } catch (err) {
+    console.warn('[cj] listV2 search failed, falling back to /product/list:', err.message);
+    const data = await call(db, '/product/list', { query: { productNameEn: q, pageNum: page, pageSize: size } }, supplier);
+    const list = (data && data.list) || [];
+    return {
+      total: data && data.total,
+      products: list.map((p) => ({
+        pid: p.pid,
+        name: p.productNameEn,
+        image: p.productImage,
+        price: parseFloat(p.sellPrice) || 0,
+        category: p.categoryName,
+        vid: (p.productSkuList && p.productSkuList[0] && p.productSkuList[0].vid) || p.vid || null,
+        inventory: null,
+      })),
+    };
+  }
+}
+
+/* Full product detail: gallery, description, variants (with vids) and real
+   inventory. The search row alone has none of that, so importing from it
+   produced products that could never be fulfilled. */
+async function getProductDetail(db, pid, supplier) {
+  const data = await call(db, '/product/query', { query: { pid } }, supplier);
+  const variants = Array.isArray(data.variants) ? data.variants : [];
+  let inventory = 0;
+  let inventoryKnown = false;
+  variants.forEach((v) => {
+    ((v && v.inventories) || []).forEach((inv) => {
+      const n = Number(inv && inv.totalInventory);
+      if (Number.isFinite(n)) { inventory += n; inventoryKnown = true; }
+    });
+  });
+  const images = Array.isArray(data.productImageSet) ? data.productImageSet.filter(Boolean) : [];
+  if (data.bigImage && images.indexOf(data.bigImage) < 0) images.unshift(data.bigImage);
   return {
-    total: data && data.total,
-    products: list.map((p) => ({
-      pid: p.pid,
-      name: p.productNameEn,
-      image: p.productImage,
-      price: parseFloat(p.sellPrice) || 0,
-      category: p.categoryName,
-      vid: (p.productSkuList && p.productSkuList[0] && p.productSkuList[0].vid) || p.vid || null,
-    })),
+    pid: data.pid || pid,
+    name: data.productNameEn || '',
+    description: stripHtml(data.description || ''),
+    category: String(data.categoryName || '').split('/').pop().trim(),
+    images,
+    image: images[0] || '',
+    weight: Number(data.productWeight) || null,
+    inventory: inventoryKnown ? inventory : null,
+    variants: variants.map((v) => ({
+      vid: v.vid || null,
+      name: v.variantNameEn || v.variantName || '',
+      sku: v.variantSku || '',
+      price: Number(v.variantSellPrice) || null,
+    })).filter((v) => v.vid),
   };
 }
 
@@ -147,5 +220,5 @@ async function getTrackInfo(db, logisticName, trackNumber, supplier) {
 
 module.exports = {
   getSettings, saveSettings, getToken, credentialsFor, saveCredentials,
-  searchProducts, createOrder, getOrderDetail, getTrackInfo,
+  searchProducts, getProductDetail, createOrder, getOrderDetail, getTrackInfo,
 };

@@ -410,14 +410,54 @@
                     '<div><div class="t-label" style="margin-bottom:6px;">Totals</div><div class="fs-sm">Items: <b>' + items.length + '</b><br>Units: <b>' + (o.items || []).reduce(function (s, x) { return s + (x.qty || 1); }, 0) + '</b><br>Total: <b class="text-accent">' + U.money(o.total) + '</b></div></div>' +
                 '</div>' +
                 '<div class="t-label" style="margin-bottom:6px;">Items</div>' + itemsHtml +
-                '<div class="t-label" style="margin:16px 0 6px;">Status history</div><div class="panel" style="background:var(--surface-2);"><div class="panel__body panel__body--tight">' + histHtml + '</div></div>',
+                '<div class="t-label" style="margin:16px 0 6px;">Status history</div><div class="panel" style="background:var(--surface-2);"><div class="panel__body panel__body--tight">' + histHtml + '</div></div>' +
+                '<div class="t-label" style="margin:16px 0 6px;">Supplier orders</div><div id="orSupplierOrders" class="panel"><div class="panel__body"><span class="spinner"></span> Loading...</div></div>',
             foot: '<span class="spacer"></span>' +
+                '<button class="btn btn--sm" data-oroute type="button" title="Route every line to its supplier">' + A2.icon('truck', 13) + 'Route to suppliers</button>' +
                 ((o.riskLevel === 'review' || o.riskLevel === 'disputed') ? '<button class="btn btn--sm" data-orr type="button" title="Clear the risk hold">' + A2.icon('shieldCheck', 13) + 'Release risk hold</button>' : '') +
                 (canMove(o, 'cancelled') && o.status !== 'delivered' ? '<button class="btn btn--danger btn--sm" data-oc type="button">Cancel</button>' : '') +
                 (canMove(o, 'refunded') ? '<button class="btn btn--sm" data-orf type="button">Mark refunded</button>' : '') +
                 (o.paymentStatus === 'paid' ? '<button class="btn btn--sm" data-opr type="button">Refund payment</button>' : '') +
                 (nx ? '<button class="btn btn--primary" data-onx type="button">' + A2.icon('zap', 13) + 'Advance to ' + nx + '</button>' : '<span class="badge badge--ok">Journey complete</span>'),
             onMount: function (root) {
+                /* Manual routing: the same engine the checkout + sweep use. */
+                var routeBtn = root.querySelector('[data-oroute]');
+                if (routeBtn) routeBtn.addEventListener('click', function () {
+                    routeBtn.disabled = true;
+                    window.API.request('/admin/supplier-fulfill', { method: 'POST', body: { orderId: o.id } }).then(function (res) {
+                        var d = (res && res.data) || {};
+                        App.toast('Routed to ' + ((d.supplierIds || []).length) + ' supplier(s) - ' + (d.submitted || 0) + ' submitted, ' + (d.pending || 0) + ' pending', 'ok', 'Orders');
+                        App.drawer.close();
+                        if (window.TrendaryoAdminSync && window.TrendaryoAdminSync.reloadOrders) window.TrendaryoAdminSync.reloadOrders();
+                        if (app().current === 'orders') App.route();
+                    }, function (err) {
+                        routeBtn.disabled = false;
+                        App.toast((err && err.message) || 'Routing failed', 'danger', 'Orders');
+                    });
+                });
+
+                var soBox = root.querySelector('#orSupplierOrders');
+                if (soBox && window.API) {
+                    window.API.request('/admin/supplier-orders?orderId=' + encodeURIComponent(o.id) + '&limit=20').then(function (res) {
+                        var rows = (res && res.data) || [];
+                        if (!rows.length) {
+                            soBox.innerHTML = '<div class="panel__body fs-sm t-mute">No supplier orders yet - route this order or wait for the automation sweep.</div>';
+                            return;
+                        }
+                        var sh = '<div class="panel__body panel__body--tight"><table class="table table--compact"><tbody>';
+                        for (var si = 0; si < rows.length; si++) {
+                            var sr = rows[si];
+                            sh += '<tr><td><div class="table__primary">' + U.esc(sr.supplierName || sr.supplierId) + '</div>' +
+                                '<div class="table__secondary">' + (sr.items || []).length + ' item(s)' + (sr.externalOrderId ? ' - ' + U.esc(sr.externalOrderId) : '') + '</div></td>' +
+                                '<td>' + U.statusBadge(sr.status) + '</td>' +
+                                '<td class="fs-sm t-mute">' + (sr.trackingNumber ? U.esc(sr.trackingNumber) : '-') + '</td></tr>';
+                        }
+                        soBox.innerHTML = sh + '</tbody></table></div>';
+                    }, function () {
+                        soBox.innerHTML = '<div class="panel__body fs-sm t-mute">Could not load supplier orders.</div>';
+                    });
+                }
+
                 var nxBtn = root.querySelector('[data-onx]');
                 if (nxBtn) nxBtn.addEventListener('click', function () {
                     if (!moveOrder(S, App, o, nx)) return;

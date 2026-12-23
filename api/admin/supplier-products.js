@@ -59,23 +59,43 @@ module.exports = async function handler(req, res) {
 
       const settings = supplier && supplier.credentials ? supplier : ((await cj.getSettings(db)) || {});
       const markup = Math.max(1, parseFloat(b.markup) || Number(settings.markup) || 2);
-      const price = Math.round((parseFloat(b.price) || 0) * markup * 100) / 100;
+
+      /* Pull the full CJ detail so gallery, description, variants, variant
+         ids and real inventory come in. A search row carries none of those -
+         importing from it produced products that could never be fulfilled.
+         If the detail call fails the summary import still goes through. */
+      let detail = null;
+      try {
+        detail = await cj.getProductDetail(db, b.pid, supplier);
+      } catch (detailError) {
+        console.warn('[supplier-products] CJ detail fetch failed:', detailError.message);
+      }
+
+      const name = (detail && detail.name) || b.name;
+      const images = detail && detail.images.length ? detail.images : (b.image ? [b.image] : []);
+      const unitPrice = (detail && detail.variants[0] && detail.variants[0].price) || parseFloat(b.price) || 0;
+      const price = Math.round(unitPrice * markup * 100) / 100;
+      const stock = detail && detail.inventory != null ? detail.inventory : 999;
+      const firstVid = (detail && detail.variants[0] && detail.variants[0].vid) || b.vid || null;
+
       const ref = await db.collection('products').add({
-        name: b.name,
-        description: 'Imported from ' + (supplier ? supplier.name : 'CJ Dropshipping'),
+        name,
+        description: (detail && detail.description ? detail.description.slice(0, 2000) : 'Imported from ' + (supplier ? supplier.name : 'CJ Dropshipping')),
         price,
-        image: b.image || '',
-        images: b.image ? [b.image] : [],
-        category: b.category || 'General',
-        stock: 999,
+        image: images[0] || '',
+        images,
+        category: (detail && detail.category) || b.category || 'General',
+        stock,
         status: 'active',
         brand: supplier ? supplier.name : 'CJ',
         sku: b.pid,
-        searchTerms: String(b.name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean),
+        searchTerms: String(name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean),
         supplier: supplier ? supplier.name : 'cj',
         supplierId,
         supplierPid: b.pid,
-        supplierVid: b.vid || null,
+        supplierVid: firstVid,
+        supplierVariants: detail ? detail.variants.map((v) => ({ vid: v.vid, name: v.name, sku: v.sku, price: v.price })) : [],
+        supplierStockAt: detail && detail.inventory != null ? new Date().toISOString() : null,
         createdAt: new Date().toISOString(),
       });
       return res.status(201).json({ data: { id: ref.id, supplierId } });

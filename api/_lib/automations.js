@@ -136,10 +136,11 @@ const DEFINITIONS = {
     group: 'Orders',
     icon: 'truck',
     about: 'Paid orders are routed to the supplier that owns each line and forwarded there. This rule is the sweep: anything that slipped through - a failed webhook, an order placed while a supplier was down, a manual import - gets routed here on a short delay so a bad payment still has time to fail before goods ship. Nothing is ever sent twice.',
-    defaults: { delayMinutes: 15, maxPerRun: 25 },
+    defaults: { delayMinutes: 15, maxPerRun: 25, maxAgeDays: 30 },
     fields: [
       { key: 'delayMinutes', label: 'Wait after payment (min)', type: 'number', min: 0, max: 1440, step: 5, help: 'Grace period before an order is sent to the supplier.' },
       { key: 'maxPerRun', label: 'Max orders per run', type: 'number', min: 1, max: 100, step: 1, help: 'Batch cap so a backlog is cleared gradually.' },
+      { key: 'maxAgeDays', label: 'Only orders newer than (days)', type: 'number', min: 0, max: 365, step: 1, help: '0 = sweep the whole ledger. A window keeps it to recent orders.' },
     ],
     async scan(db, cfg) {
       const snap = await db.collection('orders')
@@ -157,6 +158,10 @@ const DEFINITIONS = {
         .filter((o) => o.autoFulfillOptOut !== true)
         .filter((o) => o.riskLevel !== 'review' && o.riskLevel !== 'disputed')
         .filter((o) => new Date(o.createdAt).getTime() <= cutoff)
+        .filter((o) => {
+          const maxAge = num(cfg.maxAgeDays, 30, 0, 365);
+          return !maxAge || new Date(o.createdAt).getTime() >= Date.now() - maxAge * 86400000;
+        })
         .slice(0, num(cfg.maxPerRun, 25, 1, 100));
     },
     async act(db, order) {
