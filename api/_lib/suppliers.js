@@ -18,11 +18,11 @@ const STATUSES = ['active', 'paused', 'disconnected'];
 
 function str(v) { return String(v == null ? '' : v).trim(); }
 
-function cleanList(value, max) {
+function cleanList(value, max, norm) {
   const raw = Array.isArray(value) ? value : String(value == null ? '' : value).split(',');
   const out = [];
   for (let i = 0; i < raw.length; i++) {
-    const s = str(raw[i]);
+    const s = norm ? norm(str(raw[i])) : str(raw[i]);
     if (s && out.indexOf(s) < 0) out.push(s);
     if (out.length >= (max || 100)) break;
   }
@@ -99,9 +99,9 @@ function normalizeInput(body, partial) {
   set('markup', (v) => numOrNull(v, 1, 20) != null ? numOrNull(v, 1, 20) : 2);
   set('autoFulfill', (v) => v !== false && v !== 'false');
   set('priority', (v) => numOrNull(v, 0, 999) != null ? Math.round(numOrNull(v, 0, 999)) : 100);
-  set('categories', (v) => cleanList(v).map((x) => x.toLowerCase()));
+  set('categories', (v) => cleanList(v, 100, (x) => x.toLowerCase()));
   set('productIds', (v) => cleanList(v, 500));
-  set('countries', (v) => cleanList(v).map((x) => x.toUpperCase()));
+  set('countries', (v) => cleanList(v, 100, (x) => x.toUpperCase()));
   set('minOrderValue', (v) => numOrNull(v, 0));
   set('maxOrderValue', (v) => numOrNull(v, 0));
   set('isDefault', (v) => !!v);
