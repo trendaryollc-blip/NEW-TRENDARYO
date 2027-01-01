@@ -101,11 +101,10 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 container.appendChild(renderer.domElement);
 
-/* The canvas is draggable everywhere. On touch devices `touch-action: none`
-   on the canvas stops a swipe inside the 3D band from scrolling the page, so
-   products can be dragged — but because the scene is a bounded band (never
-   full-screen), the page still scrolls from any touch outside the canvas. */
-container.style.pointerEvents = 'auto';
+/* The canvas is draggable on pointer-fine devices only. On touch the tall 3D
+   band stays pointer-events:none (hero-3d.css) so a swipe anywhere on the hero
+   scrolls the page instead of being swallowed by drag-to-swing. */
+if (CAN_HOVER) container.style.pointerEvents = 'auto';
 renderer.domElement.style.touchAction = 'none';
 
 /* ── Studio environment — a hand-built luxury light rig for reflections ────
@@ -303,19 +302,15 @@ const glowTex = (() => {
 })();
 
 /* ── Mobile stage (≤768px) ──────────────────────────────────────────────────
-   Phones get a dedicated compact composition instead of inheriting the
-   desktop rhythm: a slightly smaller wordmark riding below the header with
-   the products hanging SHORT and EVENLY from the letters themselves — the
-   classic charm-row read. (An earlier version spread anchors 1.7× past the
-   wordmark edges so products framed the copy, but the eyelets then hung
-   from thin air beside the type and the row read as scattered specks —
-   retired.) The CSS side of this lives in the ≤768px blocks of hero-3d.css. */
+   Phones get the same composition as desktop — a wide wordmark with seven
+   products hanging on long cords from the letters — in a taller stacked band
+   (see the ≤768px / ≤480px blocks of hero-3d.css). Anchors stay under the
+   letters (never floating in thin air beside them), while a larger visual
+   boost gives the models desktop-like presence on a narrow screen. */
 const MOBILE_STAGE = window.matchMedia('(max-width: 768px)').matches;
-/* Product run multiplier: anchors stay under the letters (T → O) but phones
-   pull the run in to 0.86 — with the widened (0.72) wordmark the T→O anchors
-   plus spinning model width pushed the outer products past the canvas edges
-   during sway. Desktop keeps 1.0 (full T→O run). */
-const RUN_MULT = MOBILE_STAGE ? 0.86 : 1.0;
+/* Product run multiplier: anchors stay under the letters (T → O); phones pull
+   the run in slightly so the boosted outer products clear the canvas edges. */
+const RUN_MULT = MOBILE_STAGE ? (window.innerWidth <= 480 ? 0.96 : 0.92) : 1.0;
 
 /* ── Curated exhibition layout ─────────────────────────────────────────────
    Small offsets applied ON TOP of the responsive layout so the products form
@@ -341,32 +336,27 @@ const EXHIBITION = {
   spin:    [0.0050, 0.0035, 0.0062, 0.0042, 0.0058, 0.0030, 0.0048],
   bob:     [0.0009, 0.0013, 0.0011, 0.0007, 0.0015, 0.0009, 0.0012],
 };
-/* Phones: shorter ropes with the per-product variance compressed — the band
-   is short, so the products hang in an even row under the wordmark and the
-   copy block gets the rest of the first viewport. The factor is 0.95 (was
-   0.40 → 0.55 → 0.68 → 0.85 → 0.95 as the cords were tuned to visibly
-   hang): at 0.40 the products hugged the letter bases so tightly the cords
-   barely showed and the row read as glued-on props instead of hanging
-   objects; 0.95 leaves a clear cord between letter bottom and product.
-   Depth layering is also flattened: at the short camera distance the full
-   desktop swings magnified some models ~2× and the row read as uneven
-   specks. */
+/* Phones: desktop-length cords with most of the stagger preserved, so the
+   products hang clearly from the letters at varied heights instead of hugging
+   the type in a flat row. Depth layering is softened just enough to keep the
+   boosted models inside the narrow canvas. */
 if (MOBILE_STAGE) {
   const ropeMean = EXHIBITION.rope.reduce((a, b) => a + b, 0) / EXHIBITION.rope.length;
-  EXHIBITION.rope = EXHIBITION.rope.map(r => (ropeMean + (r - ropeMean) * 0.45) * 0.95);
-  EXHIBITION.depth = EXHIBITION.depth.map(d => d * 0.30);
+  EXHIBITION.rope = EXHIBITION.rope.map(r => (ropeMean + (r - ropeMean) * 0.80) * 0.95);
+  EXHIBITION.depth = EXHIBITION.depth.map(d => d * 0.45);
 }
 const exh = (arr, i) => arr[i % arr.length];
-/* Small screens get a gentler boost — the stage is a short band with the
-   copy stacked below, so full-size models would crowd it. */
 const NARROW_STAGE = window.matchMedia('(max-width: 900px)').matches;
 /* Visual size boost for the hanging products — applied to the RENDERED mesh
    only (not the layout footprint), so the equal-gap fitter cannot cancel it
-   out. Values below 1 shrink the rendered models below their fitted slot size.
-   ~0.95 on desktop, ~1.1 on small non-mobile screens. Phones sit at ~1.5:
-   with the anchors back under the wordmark the run is narrower than the old
-   1.7× frame, so the boost restores the products' visual weight. */
-const MODEL_BOOST = MOBILE_STAGE ? 1.5 : (NARROW_STAGE ? 1.1 : 0.95);
+   out. Desktop sits at ~0.95, tablets at ~1.1. Phones get a strong boost so
+   seven products on a ~390px-wide canvas read as substantial objects with
+   the same visual weight as the desktop exhibition, not tiny specks. Wider
+   small tablets (481–768px) need a smaller boost because their canvas and
+   wordmark are already much wider. */
+const MODEL_BOOST = MOBILE_STAGE
+  ? (window.innerWidth <= 480 ? 2.0 : 1.75)
+  : (NARROW_STAGE ? 1.1 : 0.95);
 
 /* ── Hanging products ───────────────────────────────────────────────────── */
 const models = [
@@ -490,12 +480,11 @@ function layoutStage() {
   const spreadPx = wordPx * 0.80 * RUN_MULT;
   const spread = spreadPx * worldPerPx;
 
-  /* Vertical: wordmark centre sits at 27% down the visible scene on phones
-     (was 32% — riders asked for the word closer to the header; the sway
-     budget shrank to 8% to match), 30% on desktop. The header is measured
-     by syncHeaderOffset, so the scene band always starts below the real
-     header and the letters keep a clear gap at every canvas height. */
-  const topWorld = 1.1 + (0.5 - (MOBILE_STAGE ? 0.27 : 0.30)) * vis.h;
+  /* Vertical: wordmark centre sits at 18% down the visible scene on phones
+     (desktop: 30%) so the letters ride high under the header and the long
+     cords + large products fill the band below them, matching the desktop
+     rhythm. The sway guard below reserves 8% of the band at the top. */
+  const topWorld = 1.1 + (0.5 - (MOBILE_STAGE ? 0.18 : 0.30)) * vis.h;
 
   /* Measure real letter bottom after positioning. */
   titleGroup.scale.setScalar(scale);
